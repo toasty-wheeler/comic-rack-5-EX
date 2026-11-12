@@ -638,7 +638,12 @@ namespace cYo.Projects.ComicRack.Viewer
 			set;
 		}
 
-		public bool MinimizedToTray => notifyIcon.Visible;
+		public bool MinimizedToTray => notifyIcon.Visible && !trayIconForNotification;
+
+		// The tray icon is only shown to display a notification (ComicRack isn't in the tray)
+		private bool trayIconForNotification;
+
+		private Action notificationClicked;
 
 		public Control Control => this;
 
@@ -746,6 +751,7 @@ namespace cYo.Projects.ComicRack.Viewer
 				miViewFolders.GetCurrentParent().Items.Remove(miViewFolders);
 			}
 			notifyIcon.MouseDoubleClick += NotifyIconMouseDoubleClick;
+			notifyIcon.BalloonTipClosed += (s, e) => EndNotification();
 			FormUtility.EnableRightClickSplitButtons(mainToolStrip.Items);
 			AllowDrop = !Program.Settings.DisableDragDrop;
 			Program.Settings.DisableDragDropChanged += (sender, e) => AllowDrop = !Program.Settings.DisableDragDrop;
@@ -3867,6 +3873,9 @@ namespace cYo.Projects.ComicRack.Viewer
 				Program.Settings.HiddenMessageBoxes |= (HiddenMessageBoxes)notifyIcon.Tag;
 				notifyIcon.Tag = null;
 			}
+			Action clicked = notificationClicked;
+			EndNotification();
+			clicked?.Invoke();
 		}
 
 		private void trimTimer_Tick(object sender, EventArgs e)
@@ -4133,6 +4142,7 @@ namespace cYo.Projects.ComicRack.Viewer
 				}
 				base.Visible = false;
 				notifyIcon.Visible = true;
+				trayIconForNotification = false;
 			}
 			finally
 			{
@@ -4150,6 +4160,7 @@ namespace cYo.Projects.ComicRack.Viewer
 			try
 			{
 				notifyIcon.Visible = false;
+				trayIconForNotification = false;
 				if (readerForm != null)
 				{
 					readerForm.Visible = books.OpenCount > 0;
@@ -4181,6 +4192,55 @@ namespace cYo.Projects.ComicRack.Viewer
 		private void NotifyIconMouseDoubleClick(object sender, MouseEventArgs e)
 		{
 			RestoreFromTray();
+		}
+
+		// A Windows notification from the tray icon; doesn't activate ComicRack. onClick runs
+		// when the notification is clicked. Callable from any thread.
+		public void ShowTrayNotification(string title, string text, Action onClick)
+		{
+			if (InvokeRequired)
+			{
+				try
+				{
+					BeginInvoke(new Action(() => ShowTrayNotification(title, text, onClick)));
+				}
+				catch (InvalidOperationException)
+				{
+				}
+				return;
+			}
+			if (IsDisposed)
+			{
+				return;
+			}
+			if (!notifyIcon.Visible)
+			{
+				notifyIcon.Visible = true;
+				trayIconForNotification = true;
+			}
+			notificationClicked = onClick;
+			notifyIcon.Tag = null;
+			notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
+			notifyIcon.BalloonTipTitle = title;
+			notifyIcon.BalloonTipText = text;
+			notifyIcon.ShowBalloonTip(10000);
+		}
+
+		private void EndNotification()
+		{
+			notificationClicked = null;
+			if (trayIconForNotification)
+			{
+				trayIconForNotification = false;
+				notifyIcon.Visible = false;
+			}
+		}
+
+		// Brings ComicRack to the front with the Webcomics tab (clicked webcomic notification)
+		public void ShowWebcomics()
+		{
+			RestoreToFront();
+			mainView.ShowWebcomics();
 		}
 
 		private void StartMouseDisabledTimer()

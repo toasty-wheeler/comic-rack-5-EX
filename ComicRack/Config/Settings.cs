@@ -472,6 +472,23 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		}
 
+		// How often followed webcomics are checked for new episodes
+		[Browsable(false)]
+		[DefaultValue(60)]
+		public int WebcomicCheckMinutes
+		{
+			get;
+			set;
+		} = 60;
+
+		[Browsable(false)]
+		[DefaultValue(true)]
+		public bool WebcomicNotify
+		{
+			get;
+			set;
+		} = true;
+
 		[DefaultValue(ComicPageType.All)]
 		[Browsable(false)]
 		public ComicPageType PageFilter

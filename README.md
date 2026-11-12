@@ -7,8 +7,14 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
 ### Downloads tab
 - A **Downloads** tab (next to Folders) downloads galleries and series from a pasted link, using the open-source [HDoujin Downloader site modules](https://github.com/HDoujinDownloader/HDoujinDownloader-modules) (MIT). The modules run in an embedded Lua engine; the HDoujin Downloader app itself is not used.
 - You can pick chapters, choose the output format (CBZ, CB7, CBT, PDF or folder, with ComicInfo.xml metadata) and update modules. Downloads can be added to the library automatically, and copied links can be picked up from the clipboard.
-- About 19 modules depend on a closed-source HDoujin function and do not work.
+- About 20 modules (Hitomi, MangaFire, MangaPark, ReadComicOnline and others) depend on a closed-source HDoujin function and do not work; the Downloads tab says so instead of failing silently. Sites behind a Cloudflare bot check can't be downloaded directly either; the browser extension is the way to send those.
+- Modules that broke because a site changed are fixed with patched copies (`Modules/patches`), which are used only while the upstream module is still the broken version.
 - A **browser extension** (`BrowserExtension/`, Chromium MV3) sends the comic on the current page to ComicRack. The browser fetches the page and images when you click; ComicRack reads the metadata and adds the book to the library. The extension talks only to a local bridge on `127.0.0.1` and never passes cookies or sessions to ComicRack.
+
+### Webcomics tab
+- Follow webcomics: paste a comic's page (or its RSS/Atom feed) and click **Follow**. ComicRack finds the comic's feed by itself; sites without a feed are followed through their download module's chapter list.
+- The list is checked in the background (every 60 minutes by default, also when the tab was never opened). New episodes are shown in bold, counted on the tab ("Webcomics (3)") and announced with a Windows notification; clicking it opens the tab.
+- Episodes open in the browser, or can be sent to the Downloads tab. Per comic, new episodes can be downloaded automatically.
 
 ### Library
 - Library folders are watched by default. New, moved or renamed books are imported once they are fully written.

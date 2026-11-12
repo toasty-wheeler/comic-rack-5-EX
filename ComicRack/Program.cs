@@ -967,6 +967,7 @@ namespace cYo.Projects.ComicRack.Viewer
 			}
 			ThreadUtility.RunInBackground("Starting Network", NetworkManager.Start);
 			ThreadUtility.RunInBackground("Browser Bridge", Views.DownloaderView.StartBrowserBridge);
+			ThreadUtility.RunInBackground("Webcomic Monitor", Views.WebcomicsView.StartMonitor);
 			ThreadUtility.RunInBackground("Generate Language Pack Info", delegate
 			{
 				int num = InstalledLanguages.Length;

@@ -141,9 +141,20 @@ namespace cYo.Projects.ComicRack.Downloader
 				}
 
 				List<ChapterEntry> chapters = new List<ChapterEntry>();
-				if (script.CallIfDefined("GetChapters"))
+				Exception chapterError = null;
+				try
 				{
-					chapters = ExportChapters(script);
+					if (script.CallIfDefined("GetChapters"))
+					{
+						chapters = ExportChapters(script);
+					}
+				}
+				catch (Exception e) when (!(e is OperationCanceledException) && !cancel.IsCancellationRequested && script.Has("GetPages"))
+				{
+					// Some modules read the series' chapter list even on a chapter page (e.g. Tapas
+					// episode links) and fail; the page itself may still be downloadable
+					chapterError = e;
+					job.WriteLog("Reading the chapter list failed, downloading the page as one chapter: " + FirstLine(e.Message));
 				}
 				if (!script.Has("GetPages"))
 				{
@@ -153,7 +164,15 @@ namespace cYo.Projects.ComicRack.Downloader
 				tempRoot = Path.Combine(Path.GetTempPath(), "ComicRackDownloads", job.Id.ToString("N"));
 				if (chapters.Count == 0)
 				{
-					DownloadGallery(script, info, null, job.Url, tempRoot, 0f, 1f);
+					try
+					{
+						DownloadGallery(script, info, null, job.Url, tempRoot, 0f, 1f);
+					}
+					catch (ModuleException) when (chapterError != null)
+					{
+						// Neither worked: the chapter list's error says more
+						System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(chapterError).Throw();
+					}
 				}
 				else
 				{

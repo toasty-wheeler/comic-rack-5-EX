@@ -75,6 +75,16 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private DownloaderView downloaderView;
 
+		private readonly TabBar.TabBarItem tsbWebcomics = new TabBar.TabBarItem("Webcomics")
+		{
+			Name = "tsbWebcomics",
+			Image = Resources.News,
+			Padding = new Padding(0, 0, 8, 0),
+			AdjustWidth = false
+		};
+
+		private WebcomicsView webcomicsView;
+
 		private readonly Dictionary<TabBar.TabBarItem, Func<Control>> pendingViews = new Dictionary<TabBar.TabBarItem, Func<Control>>();
 
 		// Last workspace applied, for views that are created after it was set
@@ -168,11 +178,12 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		{
 			components = new Container();
 			InitializeComponent();
-			tabStrip.Items.AddRange(new TabBar.TabBarItem[4]
+			tabStrip.Items.AddRange(new TabBar.TabBarItem[5]
 			{
 				tsbLibrary,
 				tsbFolders,
 				tsbDownloads,
+				tsbWebcomics,
 				tsbPages
 			});
 			tabStripVisibility = new VisibilityAnimator(components, tabStrip);
@@ -180,6 +191,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			tsbFolders.CaptionClick += tab_CaptionClick;
 			tsbPages.CaptionClick += tab_CaptionClick;
 			tsbDownloads.CaptionClick += tab_CaptionClick;
+			tsbWebcomics.CaptionClick += tab_CaptionClick;
 			LocalizeUtility.Localize(this, components);
 		}
 
@@ -232,6 +244,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				downloaderView = new DownloaderView();
 				return AddView(downloaderView, tsbDownloads);
 			};
+			pendingViews[tsbWebcomics] = delegate
+			{
+				webcomicsView = new WebcomicsView();
+				return AddView(webcomicsView, tsbWebcomics);
+			};
+			// The tab shows how many new episodes there are, also before it was ever opened
+			WebcomicsView.UnseenChanged += UpdateWebcomicsTab;
+			UpdateWebcomicsTab(this, EventArgs.Empty);
 			commands.Add(SwitchDocking, tsbAlignment);
 			commands.Add(delegate
 			{
@@ -280,6 +300,40 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		public void ShowDownloads()
 		{
 			ShowView(tsbDownloads);
+		}
+
+		public void ShowWebcomics()
+		{
+			ShowView(tsbWebcomics);
+		}
+
+		private void UpdateWebcomicsTab(object sender, EventArgs e)
+		{
+			if (InvokeRequired)
+			{
+				if (IsHandleCreated && !IsDisposed)
+				{
+					try
+					{
+						BeginInvoke(new EventHandler(UpdateWebcomicsTab), sender, e);
+					}
+					catch (InvalidOperationException)
+					{
+					}
+				}
+				return;
+			}
+			if (IsDisposed)
+			{
+				return;
+			}
+			int unseen = WebcomicsView.UnseenCount;
+			string text = unseen > 0 ? "Webcomics (" + unseen + ")" : "Webcomics";
+			if (tsbWebcomics.Text != text)
+			{
+				tsbWebcomics.Text = text;
+				tabStrip.Invalidate();
+			}
 		}
 
 		public void ShowLast()
