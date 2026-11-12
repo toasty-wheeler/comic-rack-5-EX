@@ -61,6 +61,9 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		private CancellationToken cancel;
 
+		// No site module matched; the generic module is used
+		private bool isGeneric;
+
 		public Action<string> Enqueue { get; set; }
 
 		public Func<string, string> GetSetting { get; set; }
@@ -82,11 +85,17 @@ namespace cYo.Projects.ComicRack.Downloader
 			{
 				job.StatusText = "Starting";
 				SiteInfo site = catalog.FindSite(job.Url);
+				if (site == null && catalog.FindEncryptedModule(job.Url) is string encrypted)
+				{
+					job.Site = encrypted;
+					throw new ModuleException($"{UrlUtility.Host(job.Url)} is not supported: its module ({encrypted}) uses closed-source code that only HDoujin Downloader can run");
+				}
 				string moduleFile = site?.ModuleFile ?? catalog.GenericModuleFile;
 				if (moduleFile == null)
 				{
 					throw new ModuleException("No module supports this website");
 				}
+				isGeneric = site == null;
 				job.Site = site?.Name ?? "Generic";
 				job.WriteLog($"Using module {Path.GetFileName(moduleFile)} for {UrlUtility.Host(job.Url)}");
 
@@ -254,6 +263,28 @@ namespace cYo.Projects.ComicRack.Downloader
 			{
 				throw new ModuleException($"{failed} of {count} pages could not be downloaded");
 			}
+			if (isGeneric)
+			{
+				// The generic module takes every image on the page; without a site module that is
+				// usually thumbnails, logos and icons, which must not become a "finished" book
+				int before = files.Count(f => f != null);
+				for (int i = 0; i < files.Length; i++)
+				{
+					if (files[i] != null && IsSmallImage(files[i]))
+					{
+						files[i] = null;
+					}
+				}
+				int kept = files.Count(f => f != null);
+				if (kept < before)
+				{
+					job.WriteLog($"Skipped {before - kept} small images (thumbnails or icons)");
+				}
+				if (kept == 0)
+				{
+					throw new ModuleException($"{UrlUtility.Host(url)} is not supported: there is no module for this site, and the page has no full-size images");
+				}
+			}
 
 			job.StatusText = "Packing";
 			string output = ComicPackager.Pack(files.Where(f => f != null).ToList(), info, chapter, job.Options);
@@ -266,6 +297,23 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 			catch (Exception)
 			{
+			}
+		}
+
+		private static bool IsSmallImage(string file)
+		{
+			try
+			{
+				using (FileStream fs = File.OpenRead(file))
+				using (System.Drawing.Image image = System.Drawing.Image.FromStream(fs, false, false))
+				{
+					return Math.Max(image.Width, image.Height) < 400;
+				}
+			}
+			catch (Exception)
+			{
+				// Formats GDI+ can't read (WebP, AVIF): judge by size
+				return new FileInfo(file).Length < 20 * 1024;
 			}
 		}
 

@@ -413,20 +413,22 @@ function string.trim(s, chars)
     return s
 end
 
+-- Same as HDoujin's (Gsemac) helpers: when the text isn't found, after/before return
+-- the whole string, between returns ''
 function string.after(s, x)
     x = tostring(x)
-    local i = plainfind(s, x)
+    local i = x ~= '' and plainfind(s, x)
     if not i then
-        return ''
+        return s
     end
     return s:sub(i + #x)
 end
 
 function string.afterlast(s, x)
     x = tostring(x)
-    local i = lastfind(s, x)
+    local i = x ~= '' and lastfind(s, x)
     if not i then
-        return ''
+        return s
     end
     return s:sub(i + #x)
 end
@@ -448,7 +450,19 @@ function string.beforelast(s, x)
 end
 
 function string.between(s, a, b)
-    return s:after(a):before(b)
+    a, b = tostring(a), tostring(b)
+    if a == '' or b == '' then
+        return s
+    end
+    local i = plainfind(s, a)
+    if not i then
+        return ''
+    end
+    local j = plainfind(s, b, i + #a)
+    if not j then
+        return ''
+    end
+    return s:sub(i + #a, j - 1)
 end
 
 function string.replace(s, old, new)
@@ -570,17 +584,29 @@ function tonumber(v, base)
     return _tonumber(v, base)
 end
 
+-- Last absolute page URL given by the host; modules may set url to a relative link
+-- (e.g. url = '/g/123/1/'), which HDoujin resolves against the page it came from
+local pageurl = ''
+
+local function baseurl()
+    local u = tostring(rawget(_G, 'url') or '')
+    if pageurl ~= '' then
+        u = host.resolve(u, pageurl)
+    end
+    return u
+end
+
 -- Resolve a URL against the current page URL
 local function resolve(u)
     u = tostring(u)
     if u == '' then
         return u
     end
-    return host.resolve(u, tostring(rawget(_G, 'url')))
+    return host.resolve(u, baseurl())
 end
 
 function GetRooted(u, base)
-    return host.resolve(tostring(u), tostring(base or rawget(_G, 'url')))
+    return host.resolve(tostring(u), base and tostring(base) or baseurl())
 end
 
 function GetRoot(u)
@@ -1544,6 +1570,7 @@ end
 
 -- Points url/doc/dom at a new page; the document is only downloaded when the module uses it
 function __begin(u)
+    pageurl = tostring(u)
     rawset(_G, 'url', u)
     rawset(_G, 'doc', nil)
     rawset(_G, 'dom', nil)

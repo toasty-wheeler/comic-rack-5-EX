@@ -308,7 +308,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			HttpResult r = session.Request(method, url, headers, body, contentType, referer, allowRedirect, Cancel);
 			if (throwOnError && !r.IsSuccess)
 			{
-				throw new ScriptRuntimeException($"HTTP {r.StatusCode} {r.StatusDescription} ({url})");
+				throw HttpError(r, url);
 			}
 			Table t = new Table(script);
 			t["Body"] = r.Text;
@@ -342,12 +342,32 @@ namespace cYo.Projects.ComicRack.Downloader
 				HttpResult r = session.Request("GET", url, null, null, null, null, true, Cancel);
 				if (!r.IsSuccess)
 				{
-					throw new ScriptRuntimeException($"HTTP {r.StatusCode} {r.StatusDescription} ({url})");
+					throw HttpError(r, url);
 				}
 				text = r.Text;
 				documentCache[url] = text;
 			}
 			return text;
+		}
+
+		// Cloudflare's bot check can't be passed by a downloader (and isn't worked around);
+		// the browser extension downloads through the user's own browser instead
+		public static bool IsBotChallenge(HttpResult r)
+		{
+			if (r.Headers.TryGetValue("cf-mitigated", out string mitigated) && mitigated.IndexOf("challenge", StringComparison.OrdinalIgnoreCase) >= 0)
+			{
+				return true;
+			}
+			return (r.StatusCode == 403 || r.StatusCode == 503) && r.Text != null && r.Text.Contains("<title>Just a moment...</title>");
+		}
+
+		private static ScriptRuntimeException HttpError(HttpResult r, string url)
+		{
+			if (IsBotChallenge(r))
+			{
+				return new ScriptRuntimeException($"{UrlUtility.Host(url)} answered with a Cloudflare bot check, which ComicRack can't pass. Open the page in your browser and send it with the ComicRack browser extension instead.");
+			}
+			return new ScriptRuntimeException($"HTTP {r.StatusCode} {r.StatusDescription} ({url})");
 		}
 
 		private static string PadBase64(string s)

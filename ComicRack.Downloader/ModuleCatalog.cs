@@ -44,8 +44,60 @@ namespace cYo.Projects.ComicRack.Downloader
 			Load();
 		}
 
+		// patches\<Name>.lua replaces lua\<Name>.lua while that module is still the exact upstream
+		// version the patch was made for (first line: "-- patches: <sha256>"). Once upstream changes
+		// the module (e.g. fixes it themselves) and the modules are updated, the upstream file is used.
+		private static readonly Regex patchRegex = new Regex(@"^--\s*patches:\s*([0-9a-fA-F]{64})", RegexOptions.Compiled);
+
+		private readonly Dictionary<string, (string Hash, string File)> patches = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
+
+		private void LoadPatches()
+		{
+			foreach (string folder in Folders)
+			{
+				string patchFolder = Path.Combine(folder, "patches");
+				if (!Directory.Exists(patchFolder))
+				{
+					continue;
+				}
+				foreach (string file in Directory.GetFiles(patchFolder, "*.lua"))
+				{
+					string name = Path.GetFileNameWithoutExtension(file);
+					if (patches.ContainsKey(name))
+					{
+						continue;
+					}
+					try
+					{
+						using (StreamReader reader = new StreamReader(file))
+						{
+							Match m = patchRegex.Match(reader.ReadLine() ?? string.Empty);
+							if (m.Success)
+							{
+								patches[name] = (m.Groups[1].Value.ToLowerInvariant(), file);
+							}
+						}
+					}
+					catch (IOException)
+					{
+					}
+				}
+			}
+		}
+
+		// SHA-256 of the text with line endings normalized, so a CRLF checkout matches the upstream LF file
+		public static string SourceHash(string source)
+		{
+			using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+			{
+				byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(source.Replace("\r\n", "\n").TrimStart('﻿')));
+				return string.Concat(hash.Select(b => b.ToString("x2")));
+			}
+		}
+
 		private void Load()
 		{
+			LoadPatches();
 			foreach (string folder in Folders)
 			{
 				if (GenericModuleFile == null && File.Exists(Path.Combine(folder, "Generic.lua")))
@@ -53,22 +105,32 @@ namespace cYo.Projects.ComicRack.Downloader
 					GenericModuleFile = Path.Combine(folder, "Generic.lua");
 				}
 				string luaFolder = Directory.Exists(Path.Combine(folder, "lua")) ? Path.Combine(folder, "lua") : folder;
-				foreach (string file in Directory.GetFiles(luaFolder, "*.lua", SearchOption.AllDirectories))
+				foreach (string luaFile in Directory.GetFiles(luaFolder, "*.lua", SearchOption.AllDirectories))
 				{
+					string file = luaFile;
 					string name = Path.GetFileNameWithoutExtension(file);
 					if (modulesByName.ContainsKey(name) || name.Equals("Generic", StringComparison.OrdinalIgnoreCase))
 					{
 						continue;
 					}
-					modulesByName[name] = file;
 					string source;
 					try
 					{
 						source = File.ReadAllText(file);
+						if (patches.TryGetValue(name, out var patch) && SourceHash(source) == patch.Hash)
+						{
+							file = patch.File;
+							source = File.ReadAllText(file);
+						}
 					}
 					catch (IOException)
 					{
 						continue;
+					}
+					modulesByName[name] = file;
+					if (source.TrimStart('﻿', ' ', '\r', '\n').StartsWith("DoEncryptedString", StringComparison.Ordinal))
+					{
+						encryptedModules.Add(name);
 					}
 					string moduleName = nameRegex.Match(source) is Match nm && nm.Success ? nm.Groups[2].Value : name;
 					bool adult = adultRegex.IsMatch(source);
@@ -85,6 +147,23 @@ namespace cYo.Projects.ComicRack.Downloader
 				}
 			}
 			sites.Sort((a, b) => string.Compare(a.Domain, b.Domain, StringComparison.OrdinalIgnoreCase));
+		}
+
+		// Modules whose code is encrypted (needs HDoujin Downloader's closed source); their domains are unknown
+		private readonly List<string> encryptedModules = new List<string>();
+
+		// Guesses the encrypted module for a URL by name (hitomi.la -> Hitomi, mangafire.to -> MangaFire)
+		public string FindEncryptedModule(string url)
+		{
+			string Letters(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+			string host = StripWww(UrlUtility.Host(url).ToLowerInvariant());
+			string[] labels = host.Split('.');
+			if (labels.Length < 2)
+			{
+				return null;
+			}
+			string label = Letters(labels[labels.Length - 2]);
+			return encryptedModules.FirstOrDefault(m => Letters(m) == label);
 		}
 
 		public string FindModuleFile(string name)
