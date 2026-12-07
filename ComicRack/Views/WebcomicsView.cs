@@ -13,7 +13,7 @@ using cYo.Projects.ComicRack.Downloader.Webcomics;
 
 namespace cYo.Projects.ComicRack.Viewer.Views
 {
-	// "Webcomics" tab: a list of followed webcomics (RSS/Atom feeds, or the chapter list of a
+	// Webcomics half of the Downloads tab: a list of followed webcomics (RSS/Atom feeds, or the chapter list of a
 	// download module) that are checked in the background; new episodes show a notification.
 	public class WebcomicsView : SubView
 	{
@@ -183,7 +183,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		public WebcomicsView()
 		{
-			Text = "Webcomics";
+			// No caption bar: it sits under the Webcomics section header of the Downloads tab
 		}
 
 		private void BuildLayout()
@@ -437,7 +437,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			};
 		}
 
-		private void EnsureInitialized()
+		internal void EnsureInitialized()
 		{
 			if (initialized || DesignMode)
 			{
@@ -734,11 +734,11 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			}
 			Monitor.Update(() => list.ForEach(x => x.Seen = true));
 			Control parent = Parent;
-			while (parent != null && !(parent is MainView))
+			while (parent != null && !(parent is DownloaderView))
 			{
 				parent = parent.Parent;
 			}
-			(parent as MainView)?.ShowDownloads();
+			(parent as DownloaderView)?.ShowSection(webcomics: false);
 		}
 
 		private bool CanDownload(Webcomic c)

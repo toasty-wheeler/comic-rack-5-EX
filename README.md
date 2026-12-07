@@ -11,10 +11,11 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
 - Modules that broke because a site changed are fixed with patched copies (`Modules/patches`), which are used only while the upstream module is still the broken version.
 - A **browser extension** (`BrowserExtension/`, Chromium MV3) sends the comic on the current page to ComicRack. The browser fetches the page and images when you click; ComicRack reads the metadata and adds the book to the library. The extension talks only to a local bridge on `127.0.0.1` and never passes cookies or sessions to ComicRack.
 
-### Webcomics tab
+### Webcomics
+- The Downloads tab is split into two halves, **Downloads** and **Webcomics**. Click a half's header to fold it away and give its space to the other; drag the splitter between them to change the split. Both are remembered.
 - Follow webcomics: paste a comic's page (or its RSS/Atom feed) and click **Follow**. ComicRack finds the comic's feed by itself; sites without a feed are followed through their download module's chapter list.
-- The list is checked in the background (every 60 minutes by default, also when the tab was never opened). New episodes are shown in bold, counted on the tab ("Webcomics (3)") and announced with a Windows notification; clicking it opens the tab.
-- Episodes open in the browser, or can be sent to the Downloads tab. Per comic, new episodes can be downloaded automatically.
+- The list is checked in the background (every 60 minutes by default, also when the tab was never opened). New episodes are shown in bold, counted on the tab ("Downloads (3)") and on the Webcomics header ("3 new"), and announced with a Windows notification; clicking it opens the Webcomics half.
+- Episodes open in the browser, or can be downloaded. Per comic, new episodes can be downloaded automatically.
 
 ### Library
 - Library folders are watched by default. New, moved or renamed books are imported once they are fully written.

@@ -489,6 +489,31 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		} = true;
 
+		// Downloads tab: the Downloads and Webcomics sections (folded, and the share of the first)
+		[Browsable(false)]
+		[DefaultValue(false)]
+		public bool DownloadsSectionCollapsed
+		{
+			get;
+			set;
+		}
+
+		[Browsable(false)]
+		[DefaultValue(false)]
+		public bool WebcomicsSectionCollapsed
+		{
+			get;
+			set;
+		}
+
+		[Browsable(false)]
+		[DefaultValue(0.5f)]
+		public float DownloadsSectionRatio
+		{
+			get;
+			set;
+		} = 0.5f;
+
 		[DefaultValue(ComicPageType.All)]
 		[Browsable(false)]
 		public ComicPageType PageFilter

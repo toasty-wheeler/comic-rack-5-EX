@@ -4236,7 +4236,7 @@ namespace cYo.Projects.ComicRack.Viewer
 			}
 		}
 
-		// Brings ComicRack to the front with the Webcomics tab (clicked webcomic notification)
+		// Brings ComicRack to the front with the Webcomics half of the Downloads tab (clicked webcomic notification)
 		public void ShowWebcomics()
 		{
 			RestoreToFront();

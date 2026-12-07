@@ -126,15 +126,19 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		// The controls are built the first time the tab is shown, so the tab costs nothing at startup
 		private bool initialized;
 
+		// The tab holds two foldable halves: downloads on top, followed webcomics below
+		private CollapsibleSplit sections;
+
+		private WebcomicsView webcomicsView;
+
 		public DownloaderView()
 		{
-			Text = "Downloads";
+			// No caption bar: the section headers name the two halves
 		}
 
 		private void BuildLayout()
 		{
 			SuspendLayout();
-			Padding = new Padding(8);
 
 			TableLayoutPanel top = new TableLayoutPanel
 			{
@@ -289,12 +293,54 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				splitPlaced = split.Height > 200;
 			};
 
-			Controls.Add(split);
-			Controls.Add(top);
+			sections = new CollapsibleSplit("Downloads", "Webcomics") { Dock = DockStyle.Fill };
+			Panel downloads = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8) };
+			downloads.Controls.Add(split);
+			downloads.Controls.Add(top);
+			sections.First.Content.Add(downloads);
+			webcomicsView = new WebcomicsView { Dock = DockStyle.Fill, Main = Main };
+			Panel webcomics = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
+			webcomics.Controls.Add(webcomicsView);
+			sections.Second.Content.Add(webcomics);
+			webcomicsView.EnsureInitialized();
+			sections.First.Collapsed = Program.Settings.DownloadsSectionCollapsed;
+			sections.Second.Collapsed = Program.Settings.WebcomicsSectionCollapsed;
+			sections.Ratio = Program.Settings.DownloadsSectionRatio;
+			sections.LayoutChanged += (s, e) =>
+			{
+				Program.Settings.DownloadsSectionCollapsed = sections.First.Collapsed;
+				Program.Settings.WebcomicsSectionCollapsed = sections.Second.Collapsed;
+				Program.Settings.DownloadsSectionRatio = sections.Ratio;
+			};
+			WebcomicsView.UnseenChanged += Webcomics_UnseenChanged;
+			UpdateWebcomicsBadge();
+			Controls.Add(sections);
 
 			clipboardTimer.Tick += (s, e) => CheckClipboard();
 			logTimer.Tick += (s, e) => UpdateLog();
 			ResumeLayout();
+		}
+
+		private void Webcomics_UnseenChanged(object sender, EventArgs e)
+		{
+			BeginInvokeSafe(UpdateWebcomicsBadge);
+		}
+
+		private void UpdateWebcomicsBadge()
+		{
+			if (sections == null)
+			{
+				return;
+			}
+			int unseen = WebcomicsView.UnseenCount;
+			sections.Second.Badge = unseen > 0 ? $"{unseen} new" : null;
+		}
+
+		// Opens the Downloads or the Webcomics half (a folded half is unfolded)
+		public void ShowSection(bool webcomics)
+		{
+			EnsureInitialized();
+			(webcomics ? sections.Second : sections.First).Collapsed = false;
 		}
 
 		private static Label MakeLabel(string text)
@@ -357,6 +403,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 					manager.JobChanged -= Manager_JobChanged;
 					manager.JobRemoved -= Manager_JobRemoved;
 				}
+				WebcomicsView.UnseenChanged -= Webcomics_UnseenChanged;
 				clipboardTimer.Dispose();
 				logTimer.Dispose();
 			}

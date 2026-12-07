@@ -75,16 +75,6 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private DownloaderView downloaderView;
 
-		private readonly TabBar.TabBarItem tsbWebcomics = new TabBar.TabBarItem("Webcomics")
-		{
-			Name = "tsbWebcomics",
-			Image = Resources.News,
-			Padding = new Padding(0, 0, 8, 0),
-			AdjustWidth = false
-		};
-
-		private WebcomicsView webcomicsView;
-
 		private readonly Dictionary<TabBar.TabBarItem, Func<Control>> pendingViews = new Dictionary<TabBar.TabBarItem, Func<Control>>();
 
 		// Last workspace applied, for views that are created after it was set
@@ -178,12 +168,11 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		{
 			components = new Container();
 			InitializeComponent();
-			tabStrip.Items.AddRange(new TabBar.TabBarItem[5]
+			tabStrip.Items.AddRange(new TabBar.TabBarItem[4]
 			{
 				tsbLibrary,
 				tsbFolders,
 				tsbDownloads,
-				tsbWebcomics,
 				tsbPages
 			});
 			tabStripVisibility = new VisibilityAnimator(components, tabStrip);
@@ -191,7 +180,6 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			tsbFolders.CaptionClick += tab_CaptionClick;
 			tsbPages.CaptionClick += tab_CaptionClick;
 			tsbDownloads.CaptionClick += tab_CaptionClick;
-			tsbWebcomics.CaptionClick += tab_CaptionClick;
 			LocalizeUtility.Localize(this, components);
 		}
 
@@ -244,12 +232,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				downloaderView = new DownloaderView();
 				return AddView(downloaderView, tsbDownloads);
 			};
-			pendingViews[tsbWebcomics] = delegate
-			{
-				webcomicsView = new WebcomicsView();
-				return AddView(webcomicsView, tsbWebcomics);
-			};
-			// The tab shows how many new episodes there are, also before it was ever opened
+			// The Downloads tab shows how many new webcomic episodes there are, also before it was ever opened
 			WebcomicsView.UnseenChanged += UpdateWebcomicsTab;
 			UpdateWebcomicsTab(this, EventArgs.Empty);
 			commands.Add(SwitchDocking, tsbAlignment);
@@ -304,7 +287,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		public void ShowWebcomics()
 		{
-			ShowView(tsbWebcomics);
+			ShowView(tsbDownloads);
+			downloaderView?.ShowSection(webcomics: true);
 		}
 
 		private void UpdateWebcomicsTab(object sender, EventArgs e)
@@ -328,10 +312,10 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				return;
 			}
 			int unseen = WebcomicsView.UnseenCount;
-			string text = unseen > 0 ? "Webcomics (" + unseen + ")" : "Webcomics";
-			if (tsbWebcomics.Text != text)
+			string text = unseen > 0 ? "Downloads (" + unseen + ")" : "Downloads";
+			if (tsbDownloads.Text != text)
 			{
-				tsbWebcomics.Text = text;
+				tsbDownloads.Text = text;
 				tabStrip.Invalidate();
 			}
 		}
@@ -853,7 +837,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private bool ShowView(string name)
 		{
-			return ShowView(tabStrip.Items[name] ?? tsbLibrary);
+			// Webcomics used to be its own tab; it is part of Downloads now
+			return ShowView(tabStrip.Items[name == "tsbWebcomics" ? tsbDownloads.Name : name] ?? tsbLibrary);
 		}
 
 		private Control AddView(Control c, TabBar.TabBarItem tsb)
