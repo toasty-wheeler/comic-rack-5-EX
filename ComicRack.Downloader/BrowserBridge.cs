@@ -20,7 +20,8 @@ namespace cYo.Projects.ComicRack.Downloader
 	//   GET  /api/check?url=               is there a site module for the page (icon color)
 	//   POST /api/prepare                  {url, title, html, meta, images} -> job id + page URLs
 	//   POST /api/page?job=&index=         one image (raw bytes)
-	//   POST /api/complete?job=            {failed} -> packs the book
+	//   POST /api/file?job=&index=&offset= one chunk of an archive (GetComics), appended in order
+	//   POST /api/complete?job=            {failed} -> packs the book (or files the archives)
 	//   POST /api/fail?job=                {message}
 	//
 	// Only requests from browser extensions (or local programs) are accepted: web pages always
@@ -134,6 +135,9 @@ namespace cYo.Projects.ComicRack.Downloader
 					case "/api/page":
 						Reply(response, 200, ReceivePage(FindJob(request), request));
 						break;
+					case "/api/file":
+						Reply(response, 200, ReceiveFile(FindJob(request), request));
+						break;
 					case "/api/complete":
 						Reply(response, 200, Complete(FindJob(request), ReadJson(request)));
 						break;
@@ -163,11 +167,12 @@ namespace cYo.Projects.ComicRack.Downloader
 			{
 				return new JObject { ["supported"] = false };
 			}
-			SiteInfo site = manager.Catalog.FindSite(url);
+			string browserSite = BrowserSites.Find(url);
+			SiteInfo site = browserSite == null ? manager.Catalog.FindSite(url) : null;
 			return new JObject
 			{
-				["supported"] = site != null,
-				["site"] = site?.Name
+				["supported"] = browserSite != null || site != null,
+				["site"] = browserSite ?? site?.Name
 			};
 		}
 
@@ -187,17 +192,43 @@ namespace cYo.Projects.ComicRack.Downloader
 			job.StatusText = "Reading page";
 			job.WriteLog("Sent from the browser extension");
 			jobs[job.Id] = bj;
+			// Clicked while the browser is still downloading earlier ones: it waits its turn there
+			bool queued = (bool?)body["queued"] ?? false;
+			string waiting = queued ? "Waiting in the browser's queue" : null;
+
+			string browserSite = BrowserSites.Find(url);
+			if (browserSite == BrowserSites.GetComics)
+			{
+				return PrepareFiles(bj, body, url, waiting);
+			}
 
 			List<PageRequest> pages = null;
 			bool series = false;
-			// MoonSharp and deep HTML recurse, so modules run on a thread with a large stack
-			Thread worker = new Thread(() => RunModule(bj, url, (string)body["html"], ref pages, ref series), 16 * 1024 * 1024)
+			if (browserSite == BrowserSites.GoComics)
 			{
-				IsBackground = true,
-				Name = "Browser module"
-			};
-			worker.Start();
-			worker.Join();
+				job.Site = browserSite;
+				GalleryInfo stripInfo = new GalleryInfo();
+				string strip = BrowserSites.GoComicsStrip(url, (string)body["html"], stripInfo);
+				if (strip == null)
+				{
+					Fail(bj, "No comic strip found on this GoComics page");
+					throw new BridgeException(422, "No comic strip found on this page. Open a strip's own page (gocomics.com/comic/yyyy/mm/dd).");
+				}
+				job.WriteLog("GoComics strip: " + strip);
+				bj.Info = stripInfo;
+				pages = new List<PageRequest> { new PageRequest { Index = 0, Url = strip, Referer = url } };
+			}
+			else
+			{
+				// MoonSharp and deep HTML recurse, so modules run on a thread with a large stack
+				Thread worker = new Thread(() => RunModule(bj, url, (string)body["html"], ref pages, ref series), 16 * 1024 * 1024)
+				{
+					IsBackground = true,
+					Name = "Browser module"
+				};
+				worker.Start();
+				worker.Join();
+			}
 
 			if (series)
 			{
@@ -237,7 +268,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			bj.Files = new string[pages.Count];
 			bj.TempFolder = Path.Combine(Path.GetTempPath(), "ComicRackDownloads", job.Id.ToString("N"));
 			Directory.CreateDirectory(bj.TempFolder);
-			job.StatusText = $"Downloading {pages.Count} pages in the browser";
+			job.StatusText = waiting ?? $"Downloading {pages.Count} pages in the browser";
 			job.Progress = 0.02f;
 			return new JObject
 			{
@@ -351,6 +382,15 @@ namespace cYo.Projects.ComicRack.Downloader
 			DownloadJob job = bj.Job;
 			try
 			{
+				if (bj.FileGroups != null)
+				{
+					JObject placed = CompleteFiles(bj);
+					job.Progress = 1f;
+					job.StatusText = "Done";
+					job.Status = DownloadStatus.Completed;
+					manager.CompleteExternal(job);
+					return placed;
+				}
 				List<string> files = bj.Files.Where(f => f != null).ToList();
 				int missing = bj.Files.Length - files.Count;
 				if (files.Count == 0)
@@ -391,6 +431,154 @@ namespace cYo.Projects.ComicRack.Downloader
 				DeleteTemp(bj);
 			}
 		}
+
+		#region Archive files (GetComics)
+
+		private const long MaxFileSize = 8L * 1024 * 1024 * 1024;
+
+		// A post whose download buttons lead to archives: the browser downloads each group's file
+		// (trying its links in order) and sends it in chunks
+		private JObject PrepareFiles(BrowserJob bj, JObject body, string url, string waiting)
+		{
+			DownloadJob job = bj.Job;
+			job.Site = BrowserSites.GetComics;
+			GalleryInfo info = new GalleryInfo();
+			List<BrowserSites.FileGroup> groups = BrowserSites.GetComicsFiles(url, (string)body["html"], info, job.WriteLog);
+			ApplyPageMetadata(info, body, url);
+			info.Url = url;
+			info.ModuleName = job.Site;
+			bj.Info = info;
+			job.Title = FirstNonEmpty(info["Title"], (string)body["title"], url);
+			if (groups.Count == 0)
+			{
+				string message = "No downloads ComicRack can use were found on this page (GetComics' own server, Pixeldrain or MediaFire). Open a comic's post rather than a list or search page.";
+				Fail(bj, message);
+				throw new BridgeException(422, message);
+			}
+			foreach (BrowserSites.FileGroup g in groups)
+			{
+				job.WriteLog($"{g.Title}{(string.IsNullOrEmpty(g.Size) ? string.Empty : " (" + g.Size + ")")}: " + string.Join(", ", g.Links.Select(l => l.Service)));
+			}
+			bj.FileGroups = groups;
+			bj.Files = new string[groups.Count];
+			bj.FileNames = new string[groups.Count];
+			bj.TempFolder = Path.Combine(Path.GetTempPath(), "ComicRackDownloads", job.Id.ToString("N"));
+			Directory.CreateDirectory(bj.TempFolder);
+			job.StatusText = waiting ?? $"Downloading {Plural(groups.Count, "file")} in the browser";
+			job.Progress = 0.02f;
+			return new JObject
+			{
+				["mode"] = "files",
+				["jobId"] = job.Id.ToString("N"),
+				["title"] = job.Title,
+				["site"] = job.Site,
+				["files"] = new JArray(groups.Select(g => new JObject
+				{
+					["title"] = g.Title,
+					["size"] = g.Size,
+					["links"] = new JArray(g.Links.Select(l => new JObject { ["service"] = l.Service, ["url"] = l.Url }))
+				}))
+			};
+		}
+
+		// POST /api/file?job=&index=&offset=[&total=][&name=]: the next chunk of a file
+		private JObject ReceiveFile(BrowserJob bj, HttpListenerRequest request)
+		{
+			DownloadJob job = bj.Job;
+			if (job.Cancellation.IsCancellationRequested)
+			{
+				throw new BridgeException(409, "Canceled in ComicRack");
+			}
+			if (bj.FileGroups == null || !int.TryParse(request.QueryString["index"], out int index) || index < 0 || index >= bj.Files.Length
+				|| !long.TryParse(request.QueryString["offset"], out long offset) || offset < 0)
+			{
+				throw new BridgeException(400, "Bad file chunk");
+			}
+			string part = Path.Combine(bj.TempFolder, "file" + index + ".part");
+			lock (bj)
+			{
+				long length = File.Exists(part) ? new FileInfo(part).Length : 0;
+				if (offset == 0)
+				{
+					// A new attempt (another link of the group) starts over
+					length = 0;
+					File.Delete(part);
+					bj.Files[index] = null;
+					bj.FileNames[index] = request.QueryString["name"];
+				}
+				if (offset != length)
+				{
+					throw new BridgeException(400, $"Expected the chunk at {length}, got {offset}");
+				}
+				if (offset > MaxFileSize)
+				{
+					throw new BridgeException(413, "File too large");
+				}
+				using (FileStream fs = new FileStream(part, FileMode.Append, FileAccess.Write))
+				{
+					request.InputStream.CopyTo(fs);
+					length = fs.Length;
+				}
+				bool last = request.QueryString["last"] == "1";
+				if (last)
+				{
+					bj.Files[index] = part;
+				}
+				long.TryParse(request.QueryString["total"], out long total);
+				int done = bj.Files.Count(f => f != null);
+				float fileShare = total > 0 ? Math.Min(1f, (float)length / total) : 0f;
+				job.Progress = 0.02f + 0.93f * (done + (last ? 0 : fileShare)) / bj.Files.Length;
+				string of = bj.Files.Length > 1 ? $" (file {index + 1} of {bj.Files.Length})" : string.Empty;
+				job.StatusText = $"Downloading in the browser: {FormatSize(length)}{(total > 0 ? " of " + FormatSize(total) : string.Empty)}{of}";
+				return new JObject { ["ok"] = true, ["received"] = length };
+			}
+		}
+
+		private JObject CompleteFiles(BrowserJob bj)
+		{
+			DownloadJob job = bj.Job;
+			string root = string.IsNullOrWhiteSpace(job.Options.OutputFolder) ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) : job.Options.OutputFolder;
+			string folder = Path.Combine(root, ComicPackager.SafeFileName(FirstNonEmpty(bj.Info["Series"], bj.Info["Title"], "GetComics")));
+			int missing = 0;
+			List<string> problems = new List<string>();
+			for (int i = 0; i < bj.Files.Length; i++)
+			{
+				if (bj.Files[i] == null)
+				{
+					missing++;
+					continue;
+				}
+				string name = ComicPackager.SafeFileName(Path.GetFileNameWithoutExtension(FirstNonEmpty(bj.FileNames[i], bj.FileGroups[i].Title, job.Title)));
+				try
+				{
+					foreach (string saved in ArchiveFiles.Place(bj.Files[i], folder, name, job.WriteLog))
+					{
+						job.WriteLog("Saved " + saved);
+						job.AddOutput(saved);
+					}
+				}
+				catch (InvalidDataException e)
+				{
+					problems.Add(bj.FileGroups[i].Title + ": " + e.Message);
+					job.WriteLog(bj.FileGroups[i].Title + ": " + e.Message);
+				}
+			}
+			if (job.OutputFiles.Length == 0)
+			{
+				throw new BridgeException(422, problems.FirstOrDefault() ?? "No files were downloaded");
+			}
+			if (missing > 0 || problems.Count > 0)
+			{
+				job.WriteLog($"{missing + problems.Count} of {bj.Files.Length} files could not be downloaded");
+			}
+			return new JObject { ["ok"] = true, ["file"] = job.OutputFiles[0], ["title"] = job.Title, ["count"] = job.OutputFiles.Length };
+		}
+
+		private static string FormatSize(long bytes) => bytes >= 1 << 30 ? $"{bytes / (double)(1 << 30):0.0} GB" : $"{bytes / (double)(1 << 20):0.0} MB";
+
+		private static string Plural(int n, string word) => n == 1 ? "1 " + word : n + " " + word + "s";
+
+		#endregion
 
 		private JObject Fail(BrowserJob bj, string message)
 		{
@@ -541,6 +729,11 @@ namespace cYo.Projects.ComicRack.Downloader
 			public string[] Files = new string[0];
 
 			public int Received;
+
+			// Archive downloads (GetComics): the groups and the received files' names
+			public List<BrowserSites.FileGroup> FileGroups;
+
+			public string[] FileNames = new string[0];
 		}
 
 		private class BridgeException : Exception

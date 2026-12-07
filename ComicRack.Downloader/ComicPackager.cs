@@ -323,7 +323,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			return s.Length == 0 ? "Download" : s;
 		}
 
-		private static string UniquePath(string pathWithoutExtension, string extension)
+		public static string UniquePath(string pathWithoutExtension, string extension)
 		{
 			string path = pathWithoutExtension + extension;
 			for (int i = 2; File.Exists(path) || Directory.Exists(path); i++)

@@ -1054,7 +1054,9 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				+ "1. On Edge's Extensions page (opened for you next), turn on \"Developer mode\" in the left pane\n"
 				+ "2. Click \"Load unpacked\" and select the extension folder (also opened next)\n"
 				+ "3. Click the puzzle-piece button in Edge's toolbar and the eye icon next to \"ComicRack Downloader\" to show it\n\n"
-				+ "The icon turns green on pages ComicRack has a site module for. "
+				+ "The icon turns green on pages ComicRack has a site module for. Clicking it on more pages queues them; "
+				+ "the queue keeps downloading when you leave or close the tab. It also downloads GoComics strips and "
+				+ "GetComics posts (GetComics' own server, Pixeldrain and MediaFire links), which only answer browsers. "
 				+ "Downloads use the format and folder chosen on this tab.\n\nOpen Edge's Extensions page and the extension folder now?";
 			if (MessageBox.Show(this, text, "Edge extension", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
 			{

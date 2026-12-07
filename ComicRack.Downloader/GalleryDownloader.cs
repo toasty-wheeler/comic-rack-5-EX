@@ -90,6 +90,12 @@ namespace cYo.Projects.ComicRack.Downloader
 					Complete();
 					return;
 				}
+				// GoComics and GetComics only answer browsers: the extension downloads them
+				if (BrowserSites.Find(job.Url) is string browserSite)
+				{
+					job.Site = browserSite;
+					throw new ModuleException(string.Format(BrowserSites.NeedsBrowserMessage, browserSite));
+				}
 				bool chapterLink = job.Url.Contains(MangaDownloaderTool.ChapterFragment);
 				SiteInfo site = chapterLink ? null : catalog.FindSite(job.Url);
 				// No working module (ReadComicOnline's is closed source): comics-downloader, when installed

@@ -3,9 +3,12 @@
 // The toolbar icon is green when ComicRack has a site module for the page, gray otherwise and
 // shows a red "!" when ComicRack isn't running. Clicking it:
 //   1. reads the page (HTML, metadata tags, the large images shown) in the tab
-//   2. ComicRack's site module turns that into metadata and the list of page images
-//   3. the browser downloads the images and passes them to ComicRack, which lists the job under
+//   2. ComicRack's site module turns that into metadata and the list of page images (for
+//      GetComics: the archives behind the post's download buttons)
+//   3. adds it to the queue; the browser downloads the queue one comic at a time in the
+//      background and passes the images (or archives) to ComicRack, which lists the job under
 //      Downloads, packs the book in the chosen format with ComicInfo.xml and adds it to the library
+// Clicking again on another page queues that one too; the tab can be left or closed meanwhile.
 
 const API = "http://127.0.0.1:17385/api/";
 const PARALLEL = 4;
@@ -20,7 +23,7 @@ const COLORS = {
 };
 
 const supportCache = new Map();   // host -> { supported, site, time }
-const activeTabs = new Set();     // tabs with a download in progress
+const flashes = new Map();        // tabId -> time until which a message stays in its tooltip
 
 // ---------------------------------------------------------------------------------------------
 // Icon
@@ -66,11 +69,15 @@ function iconFor(state) {
   return iconCache[state];
 }
 
+// A tab's icon and tooltip; without a badge of its own the tab shows the queue's (global) badge
 async function setState(tabId, state, title, badge = "", badgeColor = COLORS.busy) {
   try {
+    const queued = queueText();
     await chrome.action.setIcon({ tabId, imageData: iconFor(state) });
-    await chrome.action.setTitle({ tabId, title });
-    await chrome.action.setBadgeText({ tabId, text: badge });
+    await chrome.action.setTitle({ tabId, title: queued ? `${title}
+
+${queued}` : title });
+    await chrome.action.setBadgeText({ tabId, text: badge || null });
     if (badge) {
       await chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor });
     }
@@ -114,7 +121,7 @@ function isWebPage(url) {
 }
 
 async function updateTab(tabId, url) {
-  if (activeTabs.has(tabId)) {
+  if ((flashes.get(tabId) || 0) > Date.now()) {
     return;
   }
   if (!isWebPage(url)) {
@@ -135,7 +142,7 @@ async function updateTab(tabId, url) {
     }
   }
   if (result.supported) {
-    await setState(tabId, "ready", `Download this comic with ComicRack (${result.site})`);
+    await setState(tabId, "ready", `Download this comic with ComicRack (${result.site})` + (running ? ": click to add it to the queue" : ""));
   } else {
     await setState(tabId, "idle", "No ComicRack site module for this page. Click to save the images shown on it anyway.");
   }
@@ -193,7 +200,8 @@ async function collectPage() {
       continue;
     }
     const w = img.naturalWidth || 0, h = img.naturalHeight || 0;
-    const loadedAndLarge = w >= 300 && h >= 300 && w * h >= 200000;
+    // Wide, short newspaper strips (900 x 280) count too
+    const loadedAndLarge = w >= 300 && h >= 200 && w * h >= 150000;
     const notLoadedYet = w === 0 && !!lazy;
     if (!loadedAndLarge && !notLoadedYet) {
       continue;
@@ -252,7 +260,7 @@ async function collectPage() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Downloading
+// Referer
 
 // Image hosts often check the Referer; requests from this extension get the page's
 async function setReferer(referer) {
@@ -278,6 +286,214 @@ async function clearReferer() {
   await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [REFERER_RULE_ID] });
 }
 
+// ---------------------------------------------------------------------------------------------
+// Queue
+//
+// Every click reads the page right away and adds it to the queue, so you can go on to the next
+// chapter (or close the tab) and click again. The queue is downloaded one comic at a time in the
+// background, and kept in session storage so it survives the browser suspending this worker.
+
+const queue = [];          // { id, url, title, prepared, tabId }
+let running = false;
+let current = null;        // { title, percent }
+let keepAlive = null;
+let restored = false;
+
+async function saveQueue() {
+  try {
+    await chrome.storage.session.set({ queue });
+  } catch (e) {
+    // Too large or not available: the queue still runs while the worker is alive
+  }
+}
+
+async function restoreQueue() {
+  if (restored) {
+    return;
+  }
+  restored = true;
+  try {
+    const stored = (await chrome.storage.session.get("queue")).queue || [];
+    for (const item of stored) {
+      if (!queue.some((q) => q.id === item.id)) {
+        queue.push(item);
+      }
+    }
+  } catch (e) {
+    // no stored queue
+  }
+  if (queue.length > 0) {
+    pump();
+  }
+}
+
+function queueText() {
+  if (!running && queue.length === 0) {
+    return "";
+  }
+  const waiting = Math.max(0, queue.length - 1);
+  const now = current ? `Downloading "${current.title}" (${current.percent}%)` : "Downloading";
+  return now + (waiting > 0 ? `, ${waiting} more in the queue` : "");
+}
+
+// The toolbar badge shows the queue on every tab: the percentage, or how many comics are queued
+async function showQueue() {
+  try {
+    let text = "";
+    if (queue.length > 1) {
+      text = String(queue.length);
+    } else if (running && current) {
+      text = current.percent + "%";
+    }
+    await chrome.action.setBadgeText({ text });
+    if (text) {
+      await chrome.action.setBadgeBackgroundColor({ color: COLORS.busy });
+    }
+    // Tab titles include the queue
+    const tabs = await chrome.tabs.query({ active: true });
+    for (const tab of tabs) {
+      updateTab(tab.id, tab.url);
+    }
+  } catch (e) {
+    // closed
+  }
+}
+
+function startKeepAlive() {
+  // Extension calls keep the background worker from being suspended mid-download
+  if (!keepAlive) {
+    keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);
+  }
+}
+
+function stopKeepAlive() {
+  if (keepAlive) {
+    clearInterval(keepAlive);
+    keepAlive = null;
+  }
+}
+
+async function enqueue(tab) {
+  if (!isWebPage(tab.url)) {
+    notify("Nothing to download", "This isn't a web page.");
+    return;
+  }
+  if (queue.some((q) => q.url === tab.url)) {
+    await flash(tab.id, "This page is already in ComicRack's queue");
+    return;
+  }
+  try {
+    await api("status");
+  } catch (e) {
+    await setState(tab.id, "error", "ComicRack isn't running. Start ComicRack and try again.", "!", COLORS.error);
+    notify("ComicRack isn't running", "Start ComicRack and click again.");
+    return;
+  }
+  await setState(tab.id, "busy", "Reading the page…");
+  let page;
+  try {
+    [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collectPage });
+  } catch (e) {
+    notify("Can't read this page", e.message);
+    updateTab(tab.id, tab.url);
+    return;
+  }
+  let prepared;
+  try {
+    page.queued = running || queue.length > 0;
+    prepared = await postJson("prepare", page);
+  } catch (e) {
+    notify("ComicRack can't download this page", e.message);
+    updateTab(tab.id, tab.url);
+    return;
+  }
+  if (prepared.mode === "queued") {
+    // Series page: ComicRack downloads the chapters itself
+    notify("Series sent to ComicRack", `"${prepared.title}": the chapters are being downloaded by ComicRack.`);
+    updateTab(tab.id, tab.url);
+    return;
+  }
+  queue.push({ id: prepared.jobId, url: tab.url, title: prepared.title, prepared, tabId: tab.id });
+  await saveQueue();
+  if (queue.length > 1) {
+    await flash(tab.id, `Added "${prepared.title}" to the queue (${queue.length - 1} ahead of it)`);
+    await showQueue();
+  } else {
+    updateTab(tab.id, tab.url);
+  }
+  pump();
+}
+
+// A short message in the tab's tooltip
+async function flash(tabId, text) {
+  flashes.set(tabId, 0);
+  await setState(tabId, "busy", text, "+1", COLORS.ready);
+  flashes.set(tabId, Date.now() + 4000);
+  setTimeout(async () => {
+    flashes.delete(tabId);
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      updateTab(tabId, tab.url);
+    } catch (e) {
+      // closed
+    }
+  }, 4000);
+}
+
+async function pump() {
+  if (running) {
+    return;
+  }
+  running = true;
+  startKeepAlive();
+  try {
+    while (queue.length > 0) {
+      const item = queue[0];
+      current = { title: item.title, percent: 0 };
+      await showQueue();
+      await runItem(item);
+      queue.shift();
+      current = null;
+      await saveQueue();
+    }
+  } finally {
+    running = false;
+    current = null;
+    stopKeepAlive();
+    await clearReferer().catch(() => {});
+    await showQueue();
+  }
+}
+
+function progress(percent) {
+  if (current && current.percent !== percent) {
+    current.percent = percent;
+    showQueue();
+  }
+}
+
+async function runItem(item) {
+  const prepared = item.prepared;
+  const jobId = prepared.jobId;
+  try {
+    try {
+      await setReferer(item.url);
+    } catch (e) {
+      console.warn("Referer rule not available:", e);
+    }
+    const result = prepared.mode === "files" ? await downloadFiles(item) : await downloadPages(item);
+    notify("Saved to ComicRack", `"${result.title}"` + (result.detail ? ` (${result.detail})` : ""));
+  } catch (e) {
+    if (e.status !== 409 && e.status !== 410) {
+      await postJson(`fail?job=${jobId}`, { message: e.message }).catch(() => {});
+    }
+    notify(e.status === 409 ? "Canceled in ComicRack" : "ComicRack download failed", `"${item.title}": ${e.message}`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Downloading page images
+
 async function fetchImage(url) {
   let lastError;
   for (let attempt = 0; attempt <= RETRIES; attempt++) {
@@ -295,104 +511,203 @@ async function fetchImage(url) {
   throw lastError;
 }
 
-async function download(tab) {
-  if (activeTabs.has(tab.id)) {
-    return;
-  }
-  activeTabs.add(tab.id);
-  let jobId = null;
-  try {
-    await setState(tab.id, "busy", "Reading the page…", "…");
-    try {
-      await api("status");
-    } catch (e) {
-      throw new Error("ComicRack isn't running. Start ComicRack and try again.");
-    }
-
-    const [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collectPage });
-    await setState(tab.id, "busy", "ComicRack is reading the comic's details…", "…");
-    const prepared = await postJson("prepare", page);
-    jobId = prepared.jobId;
-
-    if (prepared.mode === "queued") {
-      // Series page: ComicRack downloads the chapters
-      await finish(tab.id, `ComicRack is downloading the chapters of "${prepared.title}"`, "✓", COLORS.ready);
-      notify("Series sent to ComicRack", `"${prepared.title}": the chapters are being downloaded by ComicRack.`);
-      jobId = null;
-      return;
-    }
-
-    const pages = prepared.pages;
-    let done = 0;
-    let failed = 0;
-    let next = 0;
-    let stopped = null;
-    try {
-      await setReferer(pages[0].referer || page.url);
-    } catch (e) {
-      console.warn("Referer rule not available:", e);
-    }
-
-    const worker = async () => {
-      while (next < pages.length && !stopped) {
-        const index = next++;
-        const p = pages[index];
-        try {
-          const image = await fetchImage(p.url);
-          await api(`page?job=${jobId}&index=${index}`, {
-            method: "POST",
-            headers: { "Content-Type": image.type || "application/octet-stream", "X-Source-Url": p.url },
-            body: image.data
-          });
-        } catch (e) {
-          if (e.status === 409 || e.status === 410) {
-            stopped = e;   // canceled or removed in ComicRack
-          } else {
-            failed++;
-            console.warn(`Page ${index + 1} failed:`, p.url, e);
-          }
+async function downloadPages(item) {
+  const { jobId, pages } = item.prepared;
+  let done = 0;
+  let failed = 0;
+  let next = 0;
+  let stopped = null;
+  const worker = async () => {
+    while (next < pages.length && !stopped) {
+      const index = next++;
+      const p = pages[index];
+      try {
+        const image = await fetchImage(p.url);
+        await api(`page?job=${jobId}&index=${index}`, {
+          method: "POST",
+          headers: { "Content-Type": image.type || "application/octet-stream", "X-Source-Url": p.url },
+          body: image.data
+        });
+      } catch (e) {
+        if (e.status === 409 || e.status === 410) {
+          stopped = e;   // canceled or removed in ComicRack
+        } else {
+          failed++;
+          console.warn(`Page ${index + 1} failed:`, p.url, e);
         }
-        done++;
-        const percent = Math.floor((done * 100) / pages.length);
-        await setState(tab.id, "busy", `Downloading "${prepared.title}": ${done} of ${pages.length} pages`, `${percent}%`);
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(PARALLEL, pages.length) }, worker));
-    await clearReferer();
-    if (stopped) {
-      jobId = null;
-      throw stopped;
+      done++;
+      progress(Math.floor((done * 100) / pages.length));
     }
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, pages.length) }, worker));
+  if (stopped) {
+    throw stopped;
+  }
+  const result = await postJson(`complete?job=${jobId}`, { failed });
+  return { title: result.title, detail: `${pages.length - failed} pages` };
+}
 
-    await setState(tab.id, "busy", "ComicRack is packing the book…", "…");
-    const result = await postJson(`complete?job=${jobId}`, { failed });
-    jobId = null;
-    await finish(tab.id, `Saved "${result.title}" to ComicRack`, "✓", COLORS.ready);
-    notify("Saved to ComicRack", `"${result.title}" (${pages.length - failed} pages)`);
-  } catch (e) {
-    await clearReferer().catch(() => {});
-    if (jobId) {
-      await postJson(`fail?job=${jobId}`, { message: e.message }).catch(() => {});
+// ---------------------------------------------------------------------------------------------
+// Downloading archives (GetComics): each group's links are tried in order until one gives a file
+
+const CHUNK = 8 * 1024 * 1024;
+
+class LinkError extends Error {}
+
+function fileNameOf(response) {
+  const cd = response.headers.get("Content-Disposition") || "";
+  const star = cd.match(/filename\*\s*=\s*[^']*''([^;]+)/i);
+  const plain = cd.match(/filename\s*=\s*"?([^";]+)"?/i);
+  try {
+    if (star) {
+      return decodeURIComponent(star[1].trim());
     }
-    await finish(tab.id, "ComicRack download failed: " + e.message, "!", COLORS.error);
-    notify("ComicRack download failed", e.message);
-  } finally {
-    activeTabs.delete(tab.id);
+  } catch (e) {
+    // bad encoding
+  }
+  if (plain) {
+    return plain[1].trim();
+  }
+  try {
+    return decodeURIComponent(new URL(response.url).pathname.split("/").pop() || "");
+  } catch (e) {
+    return "";
   }
 }
 
-async function finish(tabId, title, badge, color) {
-  await setState(tabId, color === COLORS.error ? "error" : "ready", title, badge, color);
-  setTimeout(async () => {
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      await chrome.action.setBadgeText({ tabId, text: "" });
-      updateTab(tabId, tab.url);
-    } catch (e) {
-      // closed
-    }
-  }, 8000);
+function isPage(response) {
+  return /text\/html|application\/json/i.test(response.headers.get("Content-Type") || "");
 }
+
+// Follows a post's link to the response that carries the file
+async function openFile(link) {
+  let response = await fetch(link.url, { credentials: "include" });
+  if (response.status === 429) {
+    throw new LinkError("the host says too many downloads were started; try again later");
+  }
+  if (!response.ok) {
+    throw new LinkError(`the link answered HTTP ${response.status}`);
+  }
+  const host = new URL(response.url).host.toLowerCase();
+  // GetComics' redirect links lead to any of the hosts
+  if (host.endsWith("mega.nz") || host.endsWith("mega.co.nz")) {
+    throw new LinkError("the link leads to Mega, which ComicRack can't download from");
+  }
+  if (host.endsWith("pixeldrain.com")) {
+    const list = response.url.match(/pixeldrain\.com\/l\/([\w-]+)/i);
+    if (list) {
+      throw new LinkError("the link is a Pixeldrain folder, which ComicRack can't download");
+    }
+    const id = response.url.match(/pixeldrain\.com\/(?:u|api\/file)\/([\w-]+)/i);
+    if (!id) {
+      throw new LinkError("unrecognized Pixeldrain link");
+    }
+    if (isPage(response)) {
+      response = await fetch(`https://pixeldrain.com/api/file/${id[1]}?download`, { credentials: "include" });
+    }
+    if (!response.ok || isPage(response)) {
+      let reason = `HTTP ${response.status}`;
+      try {
+        const body = await response.json();
+        reason = body.message || body.value || reason;
+      } catch (e) {
+        // not JSON
+      }
+      throw new LinkError("Pixeldrain refused the download: " + reason);
+    }
+    return response;
+  }
+  if (host.endsWith("mediafire.com") && isPage(response)) {
+    const html = await response.text();
+    const direct = html.match(/href="(https?:\/\/download[^"]*\.mediafire\.com\/[^"]+)"/i);
+    if (!direct) {
+      throw new LinkError("MediaFire didn't show a download link (the file may be gone)");
+    }
+    response = await fetch(direct[1], { credentials: "include" });
+    if (!response.ok) {
+      throw new LinkError(`MediaFire answered HTTP ${response.status}`);
+    }
+  }
+  if (isPage(response)) {
+    throw new LinkError("the host showed a web page instead of the file (a browser check or a waiting page). Open the post's download button in a tab once, then click again");
+  }
+  return response;
+}
+
+async function sendChunk(jobId, index, offset, total, name, parts, last) {
+  const body = new Blob(parts);
+  const query = `job=${jobId}&index=${index}&offset=${offset}&total=${total || 0}&last=${last ? 1 : 0}` + (offset === 0 ? `&name=${encodeURIComponent(name)}` : "");
+  await api("file?" + query, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+  return body.size;
+}
+
+async function downloadFile(jobId, index, link, fileCount) {
+  const response = await openFile(link);
+  const total = Number(response.headers.get("Content-Length")) || 0;
+  const name = fileNameOf(response);
+  const reader = response.body.getReader();
+  let offset = 0;
+  let parts = [];
+  let buffered = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (value) {
+      parts.push(value);
+      buffered += value.length;
+    }
+    if (done || buffered >= CHUNK) {
+      offset += await sendChunk(jobId, index, offset, total, name, parts, done);
+      parts = [];
+      buffered = 0;
+      if (total > 0) {
+        progress(Math.floor(((index + Math.min(1, offset / total)) * 100) / fileCount));
+      }
+    }
+    if (done) {
+      break;
+    }
+  }
+  if (offset === 0) {
+    throw new LinkError("the host sent an empty file");
+  }
+}
+
+async function downloadFiles(item) {
+  const { jobId, files } = item.prepared;
+  let failed = 0;
+  const problems = [];
+  for (let i = 0; i < files.length; i++) {
+    let ok = false;
+    let lastError = null;
+    for (const link of files[i].links) {
+      try {
+        await downloadFile(jobId, i, link, files.length);
+        ok = true;
+        break;
+      } catch (e) {
+        if (e.status === 409 || e.status === 410) {
+          throw e;   // canceled in ComicRack
+        }
+        lastError = e;
+        console.warn(`${files[i].title} via ${link.service} failed:`, e);
+      }
+    }
+    if (!ok) {
+      failed++;
+      problems.push(`${files[i].title}: ${lastError ? lastError.message : "no link worked"}`);
+    }
+    progress(Math.floor(((i + 1) * 100) / files.length));
+  }
+  if (failed === files.length) {
+    throw new Error(problems[0] || "No file could be downloaded");
+  }
+  const result = await postJson(`complete?job=${jobId}`, { failed });
+  const saved = result.count === 1 ? "1 file" : `${result.count} files`;
+  return { title: result.title, detail: failed > 0 ? `${saved}; ${failed} failed` : saved };
+}
+
+// ---------------------------------------------------------------------------------------------
 
 function notify(title, message) {
   chrome.notifications.create({
@@ -403,4 +718,6 @@ function notify(title, message) {
   });
 }
 
-chrome.action.onClicked.addListener(download);
+chrome.action.onClicked.addListener(enqueue);
+chrome.runtime.onStartup.addListener(restoreQueue);
+restoreQueue();
