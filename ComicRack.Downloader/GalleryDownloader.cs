@@ -84,7 +84,14 @@ namespace cYo.Projects.ComicRack.Downloader
 			try
 			{
 				job.StatusText = "Starting";
-				SiteInfo site = catalog.FindSite(job.Url);
+				bool chapterLink = job.Url.Contains(MangaDownloaderTool.ChapterFragment);
+				SiteInfo site = chapterLink ? null : catalog.FindSite(job.Url);
+				// No working module: manga-downloader, when installed, before the generic module
+				if (site == null && (chapterLink || MangaDownloaderTool.IsAvailable) && TryMangaDownloader())
+				{
+					Complete();
+					return;
+				}
 				if (site == null && catalog.FindEncryptedModule(job.Url) is string encrypted)
 				{
 					job.Site = encrypted;
@@ -96,6 +103,66 @@ namespace cYo.Projects.ComicRack.Downloader
 					throw new ModuleException("No module supports this website");
 				}
 				isGeneric = site == null;
+				try
+				{
+					RunModule(site, moduleFile, ref tempRoot);
+				}
+				catch (Exception e) when ((e is ModuleException || e is InterpreterException) && site != null && job.OutputFiles.Length == 0
+					&& !cancel.IsCancellationRequested && MangaDownloaderTool.IsAvailable)
+				{
+					// A broken module (the site changed): manga-downloader may still know the site
+					job.WriteLog($"The {job.Site} module failed: {FirstLine(e.Message)}");
+					if (!TryMangaDownloader())
+					{
+						throw;
+					}
+				}
+				Complete();
+			}
+			catch (Exception e) when (e is OperationCanceledException || cancel.IsCancellationRequested)
+			{
+				job.StatusText = "Canceled";
+				job.Status = DownloadStatus.Canceled;
+			}
+			catch (Exception e)
+			{
+				string message = e is ModuleException || e is InterpreterException ? e.Message : e.GetType().Name + ": " + e.Message;
+				job.Error = message;
+				job.WriteLog("Error: " + ((e as ModuleException)?.Details ?? (e is ModuleException || e is InterpreterException ? message : e.ToString())));
+				job.StatusText = "Failed: " + FirstLine(message);
+				job.Status = DownloadStatus.Failed;
+			}
+			finally
+			{
+				if (tempRoot != null)
+				{
+					try
+					{
+						Directory.Delete(tempRoot, recursive: true);
+					}
+					catch (Exception)
+					{
+					}
+				}
+			}
+		}
+
+		private void Complete()
+		{
+			if (job.Status == DownloadStatus.Completed)
+			{
+				// Tag and search pages set their own result (galleries queued)
+				return;
+			}
+			job.Progress = 1f;
+			job.StatusText = job.OutputFiles.Length == 1 ? "Done" : $"Done ({job.OutputFiles.Length} files)";
+			job.Status = DownloadStatus.Completed;
+		}
+
+		// Downloads with a HDoujin module (or the generic one when site is null)
+		private void RunModule(SiteInfo site, string moduleFile, ref string tempRoot)
+		{
+			{
 				job.Site = site?.Name ?? "Generic";
 				job.WriteLog($"Using module {Path.GetFileName(moduleFile)} for {UrlUtility.Host(job.Url)}");
 
@@ -192,35 +259,162 @@ namespace cYo.Projects.ComicRack.Downloader
 						DownloadGallery(script, info, chapters[i], chapters[i].Url, Path.Combine(tempRoot, i.ToString()), (float)i / chapters.Count, 1f / chapters.Count);
 					}
 				}
-				job.Progress = 1f;
-				job.StatusText = job.OutputFiles.Length == 1 ? "Done" : $"Done ({job.OutputFiles.Length} files)";
-				job.Status = DownloadStatus.Completed;
 			}
-			catch (Exception e) when (e is OperationCanceledException || cancel.IsCancellationRequested)
+		}
+
+		// Downloads with manga-downloader. False when it doesn't know the site.
+		private bool TryMangaDownloader()
+		{
+			string url = MangaDownloaderTool.SplitChapterLink(job.Url, out string linkedChapter);
+			if (!MangaDownloaderTool.IsAvailable)
 			{
-				job.StatusText = "Canceled";
-				job.Status = DownloadStatus.Canceled;
-			}
-			catch (Exception e)
-			{
-				string message = e is ModuleException || e is InterpreterException ? e.Message : e.GetType().Name + ": " + e.Message;
-				job.Error = message;
-				job.WriteLog("Error: " + ((e as ModuleException)?.Details ?? (e is ModuleException || e is InterpreterException ? message : e.ToString())));
-				job.StatusText = "Failed: " + FirstLine(message);
-				job.Status = DownloadStatus.Failed;
-			}
-			finally
-			{
-				if (tempRoot != null)
+				if (linkedChapter != null)
 				{
-					try
-					{
-						Directory.Delete(tempRoot, recursive: true);
-					}
-					catch (Exception)
-					{
-					}
+					throw new ModuleException("This episode is downloaded with manga-downloader, which isn't installed (Downloads tab: Get manga-downloader)");
 				}
+				return false;
+			}
+			string host = UrlUtility.Host(url);
+			job.Site = "manga-downloader";
+			job.StatusText = "Reading the chapter list";
+			job.WriteLog($"Using manga-downloader for {host}");
+			MangaDownloaderTool.Listing listing;
+			try
+			{
+				listing = MangaDownloaderTool.List(url, cancel);
+			}
+			catch (MangaDownloaderTool.NotRecognizedException)
+			{
+				job.WriteLog("manga-downloader doesn't support this site either");
+				return false;
+			}
+			catch (MangaDownloaderTool.ToolException e)
+			{
+				throw new ModuleException(e.Message) { Details = e.Details };
+			}
+			if (!string.IsNullOrWhiteSpace(listing.Grabber))
+			{
+				job.Site = "manga-downloader (" + listing.Grabber + ")";
+			}
+			if (!string.IsNullOrWhiteSpace(listing.Title))
+			{
+				job.Title = listing.Title;
+			}
+			List<MangaDownloaderTool.ListedChapter> available = listing.Chapters.Where(c => !c.Locked).ToList();
+			int locked = listing.Chapters.Count - available.Count;
+			job.WriteLog($"Found {available.Count} chapters" + (locked > 0 ? $" ({locked} locked, skipped)" : string.Empty));
+
+			string selection = linkedChapter;
+			int expected = linkedChapter != null ? 1 : Math.Max(1, available.Count);
+			MangaDownloaderTool.RunResult RunDownload(string chapters, string answer)
+			{
+				List<string> args = new List<string> { "-o", job.Options.OutputFolder, "--series-folder", "-f", FormatArgument(job.Options.Format), url };
+				if (chapters != null)
+				{
+					args.Add(chapters);
+				}
+				int saved = 0;
+				job.StatusText = "Downloading";
+				return MangaDownloaderTool.Run(args, answer, line =>
+				{
+					if (string.IsNullOrWhiteSpace(line))
+					{
+						return;
+					}
+					job.WriteLog(line.TrimEnd());
+					string text = line.Trim();
+					if (text.StartsWith("- saved file", StringComparison.OrdinalIgnoreCase))
+					{
+						string file = text.Substring("- saved file".Length).Trim();
+						if (File.Exists(file) || Directory.Exists(file))
+						{
+							job.AddOutput(file);
+						}
+						saved++;
+						job.Progress = Math.Min(0.99f, (float)saved / Math.Max(saved, expected));
+					}
+					else if (text.StartsWith("downloading ", StringComparison.OrdinalIgnoreCase) && text.EndsWith("..."))
+					{
+						job.StatusText = "Downloading " + text.Substring(12, text.Length - 15);
+					}
+				}, cancel);
+			}
+
+			MangaDownloaderTool.RunResult r;
+			if (selection != null)
+			{
+				r = RunDownload(selection, null);
+			}
+			else if (SelectChapters == null || available.Count <= 1)
+			{
+				// No chapter given: a chapter link downloads that chapter, a series link asks
+				// whether to download all of it, which is answered with yes
+				r = RunDownload(null, "y\n");
+			}
+			else
+			{
+				// A chapter link downloads that chapter right away; a series link asks whether to
+				// download all of it. That is answered with no, and the user picks chapters instead.
+				expected = 1;
+				r = RunDownload(null, "n\n");
+				if (job.OutputFiles.Length == 0 && (r.Output + r.Errors).IndexOf("Do you want to download all", StringComparison.OrdinalIgnoreCase) >= 0)
+				{
+					GalleryInfo info = new GalleryInfo { Url = url, ModuleName = job.Site };
+					info.Fields["Title"] = listing.Title ?? string.Empty;
+					List<ChapterEntry> entries = available.Select(c => new ChapterEntry
+					{
+						Url = url + MangaDownloaderTool.ChapterFragment + c.NumberText,
+						Title = string.IsNullOrWhiteSpace(c.Title) ? "Chapter " + c.NumberText : c.Title,
+						Chapter = c.NumberText,
+						Volume = c.Volume > 0 ? c.Volume.ToString() : null,
+						Language = c.Language
+					}).ToList();
+					job.StatusText = "Waiting for chapter selection";
+					List<ChapterEntry> picked = SelectChapters(job, info, entries)?.ToList() ?? new List<ChapterEntry>();
+					if (picked.Count == 0)
+					{
+						throw new OperationCanceledException();
+					}
+					// Chapters are chosen by number
+					selection = picked.Count == entries.Count ? "all" : string.Join(",", picked.Select(c => c.Chapter).Distinct());
+					expected = picked.Count;
+					r = RunDownload(selection, null);
+				}
+			}
+			if (r.ExitCode != 0)
+			{
+				Exception e = MangaDownloaderTool.ErrorOf(r);
+				if (e is MangaDownloaderTool.NotRecognizedException)
+				{
+					return false;
+				}
+				if (job.OutputFiles.Length > 0)
+				{
+					job.WriteLog($"manga-downloader stopped after {job.OutputFiles.Length} files: {e.Message}");
+				}
+				throw new ModuleException(e.Message) { Details = (e as MangaDownloaderTool.ToolException)?.Details };
+			}
+			if (job.OutputFiles.Length == 0)
+			{
+				throw new ModuleException("manga-downloader saved no files") { Details = (r.Output + r.Errors).Trim() };
+			}
+			if (job.Options.Format == OutputFormat.Cb7 || job.Options.Format == OutputFormat.Cbt)
+			{
+				job.WriteLog("manga-downloader can't write CB7 or CBT; the files were saved as CBZ");
+			}
+			return true;
+		}
+
+		private static string FormatArgument(OutputFormat format)
+		{
+			switch (format)
+			{
+				case OutputFormat.Pdf:
+					return "pdf";
+				case OutputFormat.Folder:
+					return "raw";
+				default:
+					return "cbz";
 			}
 		}
 

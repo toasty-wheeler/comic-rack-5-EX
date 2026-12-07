@@ -13,7 +13,9 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 		// RSS or Atom feed
 		Feed,
 		// The chapter list of the site's download module
-		Chapters
+		Chapters,
+		// The chapter list read by manga-downloader
+		MangaDownloader
 	}
 
 	public class WebcomicEntry
@@ -339,8 +341,60 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 				}
 				return FromFeed(FeedReader.Parse(r.Text, r.Url));
 			}
+			if (webcomic.Source == WebcomicSource.MangaDownloader)
+			{
+				return FromListing(ListWithTool(webcomic.PageUrl, cancel) ?? throw new WebcomicException("manga-downloader no longer supports this site"), webcomic.PageUrl);
+			}
 			SiteInfo site = catalog().FindSite(webcomic.PageUrl) ?? throw new WebcomicException("No download module supports this site any more");
 			return FromChapters(SeriesReader.Read(catalog(), site, webcomic.PageUrl, cancel).Chapters);
+		}
+
+		// Null when manga-downloader isn't installed or doesn't know the site
+		private static MangaDownloaderTool.Listing ListWithTool(string url, CancellationToken cancel)
+		{
+			if (!MangaDownloaderTool.IsAvailable)
+			{
+				return null;
+			}
+			try
+			{
+				return MangaDownloaderTool.List(url, cancel);
+			}
+			catch (MangaDownloaderTool.NotRecognizedException)
+			{
+				return null;
+			}
+			catch (MangaDownloaderTool.ToolException e)
+			{
+				throw new WebcomicException(e.Message);
+			}
+		}
+
+		// Newest first; each episode links to the series page plus its chapter number
+		private static List<WebcomicEntry> FromListing(MangaDownloaderTool.Listing listing, string pageUrl)
+		{
+			return listing.Chapters.Where(c => !c.Locked).OrderByDescending(c => c.Number).Select(c => new WebcomicEntry
+			{
+				Id = "md:" + (string.IsNullOrEmpty(c.Id) ? c.NumberText : c.Id),
+				Title = string.IsNullOrWhiteSpace(c.Title) ? "Chapter " + c.NumberText : c.Title,
+				Link = pageUrl + MangaDownloaderTool.ChapterFragment + c.NumberText
+			}).GroupBy(e => e.Id).Select(g => g.First()).ToList();
+		}
+
+		private Webcomic NewFromTool(MangaDownloaderTool.Listing listing, string url, string pageTitle)
+		{
+			if (listing.Chapters.Count == 0)
+			{
+				throw new WebcomicException("manga-downloader found no chapters on this page. Use the page that lists all chapters of the comic.");
+			}
+			return new Webcomic
+			{
+				Title = FirstNonEmpty(listing.Title, pageTitle, url),
+				PageUrl = url,
+				Source = WebcomicSource.MangaDownloader,
+				Entries = Seen(FromListing(listing, url)),
+				CheckedAt = DateTime.UtcNow
+			};
 		}
 
 		private static List<WebcomicEntry> FromFeed(Feed feed)
@@ -378,6 +432,10 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 		{
 			HttpSession session = new HttpSession();
 			HttpResult page = session.Request("GET", url, null, null, null, null, true, cancel);
+			if (!page.IsSuccess && catalog().FindSite(url) == null && ListWithTool(url, cancel) is MangaDownloaderTool.Listing direct)
+			{
+				return NewFromTool(direct, url, null);
+			}
 			ThrowIfFailed(page, url);
 
 			if (FeedReader.LooksLikeFeed(page.Text))
@@ -464,6 +522,10 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 			if (best != null)
 			{
 				return NewFromFeed(best, bestUrl, page.Url, pageTitle);
+			}
+			if (ListWithTool(page.Url, cancel) is MangaDownloaderTool.Listing listing)
+			{
+				return NewFromTool(listing, page.Url, pageTitle);
 			}
 			throw new WebcomicException("No RSS or Atom feed was found on this page, and no download module supports this site. If the comic has a feed, paste the feed's link instead.");
 		}

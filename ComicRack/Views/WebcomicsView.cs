@@ -69,7 +69,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 					// Oldest first, so the episodes arrive in reading order
 					foreach (WebcomicEntry entry in e.Entries.Reverse())
 					{
-						if (!string.IsNullOrEmpty(entry.Link) && DownloaderView.Manager.Catalog.FindSite(entry.Link) != null)
+						if (!string.IsNullOrEmpty(entry.Link) && CanDownloadLink(entry.Link))
 						{
 							DownloaderView.Manager.Add(entry.Link, options);
 						}
@@ -343,7 +343,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				List<WebcomicEntry> list = SelectedEpisodes();
 				e.Cancel = list.Count == 0;
-				miDownloadEpisode.Enabled = list.Any(x => !string.IsNullOrEmpty(x.Link) && DownloaderView.Manager.Catalog.FindSite(x.Link) != null);
+				miDownloadEpisode.Enabled = list.Any(x => !string.IsNullOrEmpty(x.Link) && CanDownloadLink(x.Link));
 			};
 
 			SplitContainer split = new SplitContainer
@@ -519,7 +519,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 					{
 						WebcomicEntry latest = c.Latest;
 						int unseen = c.UnseenCount;
-						string source = c.Source == WebcomicSource.Feed ? "Feed: " + UrlUtility.Host(c.FeedUrl) : "Site: " + (DownloaderView.Manager.Catalog.FindSite(c.PageUrl)?.Name ?? UrlUtility.Host(c.PageUrl));
+						string source = c.Source == WebcomicSource.Feed ? "Feed: " + UrlUtility.Host(c.FeedUrl) : c.Source == WebcomicSource.MangaDownloader ? "manga-downloader" : "Site: " + (DownloaderView.Manager.Catalog.FindSite(c.PageUrl)?.Name ?? UrlUtility.Host(c.PageUrl));
 						if (c.AutoDownload)
 						{
 							source += " (auto-download)";
@@ -722,7 +722,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private void DownloadEntries(IEnumerable<WebcomicEntry> entries)
 		{
-			List<WebcomicEntry> list = entries.Where(x => !string.IsNullOrEmpty(x.Link) && DownloaderView.Manager.Catalog.FindSite(x.Link) != null).ToList();
+			List<WebcomicEntry> list = entries.Where(x => !string.IsNullOrEmpty(x.Link) && CanDownloadLink(x.Link)).ToList();
 			if (list.Count == 0)
 			{
 				return;
@@ -741,11 +741,17 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			(parent as DownloaderView)?.ShowSection(webcomics: false);
 		}
 
+		// A site module supports it, or it is a chapter that manga-downloader found
+		private static bool CanDownloadLink(string link)
+		{
+			return link.Contains(MangaDownloaderTool.ChapterFragment) || DownloaderView.Manager.Catalog.FindSite(link) != null;
+		}
+
 		private bool CanDownload(Webcomic c)
 		{
 			WebcomicEntry latest = Read(() => c.Latest);
 			string link = latest?.Link ?? c.PageUrl;
-			return DownloaderView.Manager.Catalog.FindSite(link) != null;
+			return CanDownloadLink(link);
 		}
 
 		private void OpenLinks(IEnumerable<string> links)

@@ -45,6 +45,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly LinkLabel lnkExtension = new LinkLabel();
 
+		private readonly LinkLabel lnkTool = new LinkLabel();
+
 		private readonly ListView lvJobs = new ListView();
 
 		private readonly TextBox txtLog = new TextBox();
@@ -70,6 +72,9 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		public static string BundledModulesFolder => Path.Combine(Application.StartupPath, "DownloaderModules");
 
+		// ComicRack's copy of manga-downloader
+		public static string ToolFolder => Path.Combine(Program.Paths.ApplicationDataPath, "Tools", "manga-downloader");
+
 		public static string BrowserExtensionFolder => Path.Combine(Application.StartupPath, "BrowserExtension");
 
 		private static BrowserBridge browserBridge;
@@ -80,6 +85,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				if (manager == null)
 				{
+					MangaDownloaderTool.ToolFolder = ToolFolder;
 					manager = new DownloadManager(() => new ModuleCatalog(UserModulesFolder, BundledModulesFolder));
 					// Handled here rather than by the view, which may never be opened (browser downloads)
 					manager.JobCompleted += Manager_JobCompleted;
@@ -225,6 +231,11 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			options.Controls.Add(lnkSites);
 			options.Controls.Add(lnkUpdate);
 			options.Controls.Add(lnkExtension);
+			lnkTool.AutoSize = true;
+			lnkTool.Margin = new Padding(6, 5, 6, 3);
+			lnkTool.LinkClicked += (s, e) => ManageTool();
+			UpdateToolLink();
+			options.Controls.Add(lnkTool);
 			top.Controls.Add(options, 0, 2);
 			top.SetColumnSpan(options, 5);
 
@@ -366,7 +377,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			this.Theme();
 			if (ThemeManager.IsDarkModeEnabled)
 			{
-				foreach (LinkLabel link in new[] { lnkSites, lnkUpdate, lnkExtension })
+				foreach (LinkLabel link in new[] { lnkSites, lnkUpdate, lnkExtension, lnkTool })
 				{
 					link.LinkColor = Color.FromArgb(110, 170, 255);
 					link.ActiveLinkColor = Color.FromArgb(160, 200, 255);
@@ -740,6 +751,106 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				}
 			}));
 		}
+
+		#region manga-downloader
+
+		private bool toolBusy;
+
+		private void UpdateToolLink()
+		{
+			MangaDownloaderTool.ToolFolder = ToolFolder;
+			if (toolBusy)
+			{
+				return;
+			}
+			string exe = MangaDownloaderTool.FindExecutable();
+			string version = MangaDownloaderTool.InstalledVersion;
+			lnkTool.Text = exe == null ? "Get manga-downloader (600+ more sites)…" : "manga-downloader" + (version != null && IsOwnCopy(exe) ? " " + version : string.Empty) + "…";
+		}
+
+		private static bool IsOwnCopy(string exe)
+		{
+			return exe != null && exe.StartsWith(ToolFolder, StringComparison.OrdinalIgnoreCase);
+		}
+
+		private void ManageTool()
+		{
+			if (toolBusy)
+			{
+				return;
+			}
+			MangaDownloaderTool.ToolFolder = ToolFolder;
+			string exe = MangaDownloaderTool.FindExecutable();
+			if (exe == null)
+			{
+				string text = "manga-downloader is a separate, open-source program (by elboletaire, AGPL-3.0 license) that downloads from about 600 sites, "
+					+ "including many the site modules here don't support or no longer can (MangaFire, MangaPark and others).\n\n"
+					+ "ComicRack uses it for links that no site module can download, and to follow webcomics on those sites. "
+					+ "Files are saved in the folder and format chosen on this tab (CB7 and CBT are saved as CBZ).\n\n"
+					+ "Sites it can only read through a browser window (Cloudflare checks) are not used; for those, use the browser extension.\n\n"
+					+ $"Download the latest Windows version from {MangaDownloaderTool.ProjectUrl}/releases now (about 9 MB)? Its checksum is verified before it is installed into:\n{ToolFolder}";
+				if (MessageBox.Show(this, text, "manga-downloader", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+				{
+					InstallTool(null);
+				}
+				return;
+			}
+			if (!IsOwnCopy(exe))
+			{
+				MessageBox.Show(this, "ComicRack uses the manga-downloader installed at:\n" + exe + "\n\nUpdate it the way you installed it.", "manga-downloader", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				return;
+			}
+			string installed = MangaDownloaderTool.InstalledVersion;
+			toolBusy = true;
+			lnkTool.Text = "Checking for a new manga-downloader…";
+			Task.Run(() => MangaDownloaderTool.LatestVersionAsync(System.Threading.CancellationToken.None)).ContinueWith(t => BeginInvokeSafe(() =>
+			{
+				toolBusy = false;
+				UpdateToolLink();
+				if (t.IsFaulted)
+				{
+					MessageBox.Show(this, "Could not check for a new version:\n" + t.Exception.GetBaseException().Message, "manga-downloader", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					return;
+				}
+				string latest = t.Result;
+				if (latest == null || latest == installed)
+				{
+					DialogResult r = MessageBox.Show(this, $"manga-downloader {installed} is the latest version.\n\nOpen its list of supported sites?", "manga-downloader", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+					if (r == DialogResult.Yes)
+					{
+						Process.Start(MangaDownloaderTool.ProjectUrl + "#supported-sites");
+					}
+					return;
+				}
+				if (MessageBox.Show(this, $"manga-downloader {latest} is available (installed: {installed ?? "unknown"}). Update now?", "manga-downloader", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+				{
+					InstallTool(installed);
+				}
+			}));
+		}
+
+		private void InstallTool(string previous)
+		{
+			toolBusy = true;
+			lnkTool.Enabled = false;
+			Progress<string> progress = new Progress<string>(s => lnkTool.Text = "manga-downloader: " + s + "…");
+			Task.Run(() => MangaDownloaderTool.InstallLatestAsync(progress, System.Threading.CancellationToken.None)).ContinueWith(t => BeginInvokeSafe(() =>
+			{
+				toolBusy = false;
+				lnkTool.Enabled = true;
+				UpdateToolLink();
+				if (t.IsFaulted)
+				{
+					MessageBox.Show(this, "Could not install manga-downloader:\n" + t.Exception.GetBaseException().Message, "manga-downloader", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				}
+				else
+				{
+					MessageBox.Show(this, $"manga-downloader {t.Result} is installed. Links that no site module supports are now downloaded with it.", "manga-downloader", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				}
+			}));
+		}
+
+		#endregion
 
 		private void ShowBrowserExtensionHelp()
 		{
