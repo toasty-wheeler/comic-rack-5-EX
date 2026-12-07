@@ -793,7 +793,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private void UpdateSitesLink()
 		{
-			int count = SupportedSitesDialog.Rows(Manager.Catalog.Sites).Count;
+			int count = SupportedSitesDialog.Rows(Manager.Catalog.Sites).Count(r => !r.BrowserOnly);
 			lnkSites.Text = $"Supported sites ({count})";
 		}
 
@@ -1200,7 +1200,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				this.sites = sites;
 				Text = "Supported Sites";
 				StartPosition = FormStartPosition.CenterParent;
-				Size = new Size(660, 620);
+				Size = new Size(760, 640);
 				MinimizeBox = false;
 				ShowInTaskbar = false;
 				Padding = new Padding(8);
@@ -1210,23 +1210,30 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				list.Dock = DockStyle.Fill;
 				list.View = View.Details;
 				list.FullRowSelect = true;
-				list.Columns.Add("Domain", 190);
-				list.Columns.Add("Name", 160);
-				list.Columns.Add("Downloaded by", 200);
+				list.Columns.Add("Domain", 200);
+				list.Columns.Add("Name / notes", 200);
+				list.Columns.Add("Downloaded by", 270);
 				list.Columns.Add("18+", 40);
 				list.DoubleClick += (s, e) =>
 				{
 					if (list.SelectedItems.Count > 0)
 					{
-						Process.Start("https://" + list.SelectedItems[0].Text);
+						try
+						{
+							Process.Start(((SiteRow)list.SelectedItems[0].Tag).Url);
+						}
+						catch (Exception)
+						{
+						}
 					}
 				};
 				Label hint = new Label
 				{
 					Dock = DockStyle.Bottom,
-					Height = 36,
-					Text = "Site modules come from the HDoujin Downloader project (MIT license); comics-downloader is Girbons' separate program (MIT), "
-						+ "installed from its link on the Downloads tab. Other sites are tried with a generic image grabber."
+					Height = 68,
+					Text = "Site modules come from the HDoujin Downloader project (MIT license). comics-downloader (Girbons, MIT) and manga-downloader "
+						+ "(elboletaire, AGPL-3.0) are separate programs, installed from their links on the Downloads tab; the list shows the sites their "
+						+ "projects name. Sites only manga-downloader's browser mode reads are not supported. Other sites are tried with a generic image grabber."
 				};
 				Controls.Add(list);
 				Controls.Add(search);
@@ -1238,32 +1245,92 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			private void Fill()
 			{
 				string filter = search.Text.Trim();
+				bool Has(string s) => s != null && s.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
 				list.BeginUpdate();
 				list.Items.Clear();
-				foreach (var row in Rows(sites).Where(r => filter.Length == 0 || r.Site.Domain.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 || r.Site.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
+				foreach (SiteRow row in Rows(sites).Where(r => filter.Length == 0 || Has(r.Domain) || Has(r.Name) || Has(r.By)))
 				{
-					list.Items.Add(new ListViewItem(new[] { row.Site.Domain, row.Site.Name, row.By, row.Site.Adult ? "yes" : string.Empty }));
+					list.Items.Add(new ListViewItem(new[] { row.Domain, row.Name, row.By, row.Adult ? "yes" : string.Empty }) { Tag = row });
 				}
 				list.EndUpdate();
+				Text = $"Supported Sites ({list.Items.Count})";
 			}
 
-			// One row per domain: site modules first (they're tried first), then the comics-downloader
-			// sites no module covers
-			public static List<(SiteInfo Site, string By)> Rows(IReadOnlyList<SiteInfo> sites)
+			public class SiteRow
 			{
-				bool installed = ComicsDownloaderTool.IsAvailable;
-				// A module whose site comics-downloader also reads has it as the backup when the module fails
-				List<(SiteInfo Site, string By)> rows = sites.Where(s => s.Domain != "*").GroupBy(s => s.Domain, StringComparer.OrdinalIgnoreCase)
-					.Select(g => (g.First(), installed && ComicsDownloaderTool.Supports("https://" + g.Key) ? "Site module, comics-downloader" : "Site module")).ToList();
-				foreach (SiteInfo site in ComicsDownloaderTool.SupportedSites)
+				public string Domain;
+
+				public string Name;
+
+				public string Url;
+
+				public bool Adult;
+
+				public string By;
+
+				// Only manga-downloader's browser mode reads it, which ComicRack doesn't use
+				public bool BrowserOnly;
+			}
+
+			private static string Key(string domain) => domain.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? domain.Substring(4).ToLowerInvariant() : domain.ToLowerInvariant();
+
+			// One row per domain, with what downloads it in the order ComicRack tries them: the site module,
+			// then comics-downloader and manga-downloader (also when a module fails)
+			public static List<SiteRow> Rows(IReadOnlyList<SiteInfo> sites)
+			{
+				string comicsTool = ComicsDownloaderTool.IsAvailable ? "comics-downloader" : "comics-downloader (not installed)";
+				string mangaTool = MangaDownloaderTool.IsAvailable ? "manga-downloader" : "manga-downloader (not installed)";
+				Dictionary<string, (SiteRow Row, List<string> By)> rows = new Dictionary<string, (SiteRow, List<string>)>();
+				(SiteRow Row, List<string> By) Get(string domain, string name, bool adult)
 				{
-					string name = site.Domain.Substring(0, site.Domain.IndexOf('.'));
-					if (!rows.Any(r => r.Site.Domain.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0))
+					string key = Key(domain);
+					if (!rows.TryGetValue(key, out var r))
 					{
-						rows.Add((site, installed ? "comics-downloader" : "comics-downloader (not installed)"));
+						r = (new SiteRow { Domain = domain.ToLowerInvariant(), Name = name, Adult = adult, Url = "https://" + domain }, new List<string>());
+						rows[key] = r;
+					}
+					return r;
+				}
+				foreach (SiteInfo site in sites.Where(s => s.Domain != "*"))
+				{
+					var r = Get(site.Domain, site.Name, site.Adult);
+					if (!r.By.Contains("Site module"))
+					{
+						r.By.Add("Site module");
+					}
+					if (ComicsDownloaderTool.Supports("https://" + site.Domain) && !r.By.Contains(comicsTool))
+					{
+						r.By.Add(comicsTool);
 					}
 				}
-				return rows.OrderBy(r => r.Site.Domain, StringComparer.OrdinalIgnoreCase).ToList();
+				foreach (SiteInfo site in ComicsDownloaderTool.SupportedSites)
+				{
+					var r = Get(site.Domain, site.Name, false);
+					if (!r.By.Contains(comicsTool))
+					{
+						r.By.Add(comicsTool);
+					}
+				}
+				foreach (MangaDownloaderSite site in MangaDownloaderSites.All)
+				{
+					var r = Get(site.Domain, site.Notes, site.Adult);
+					r.Row.Url = site.Url;
+					r.Row.Adult |= site.Adult;
+					if (site.Browser)
+					{
+						r.Row.BrowserOnly = r.By.Count == 0;
+						r.By.Add("manga-downloader browser mode (off)");
+					}
+					else
+					{
+						r.By.Add(mangaTool);
+					}
+				}
+				foreach (var r in rows.Values)
+				{
+					r.Row.By = string.Join(", ", r.By);
+				}
+				return rows.Values.Select(r => r.Row).OrderBy(r => r.Domain, StringComparer.OrdinalIgnoreCase).ToList();
 			}
 		}
 	}

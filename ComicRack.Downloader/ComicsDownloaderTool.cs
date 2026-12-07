@@ -31,18 +31,19 @@ namespace cYo.Projects.ComicRack.Downloader
 		};
 
 		// Host names it reads (it matches them as parts of the host, like the program does)
-		private static readonly string[] sites = { "comicextra", "readallcomics", "readcomiconline", "mangadex", "mangakakalot", "manganato", "mangatown" };
+		private static readonly string[] sites = { "comicextra", "readallcomics", "readcomiconline", "mangadex", "mangakakalot", "manganato", "mangatown", "mangareader.tv" };
 
 		// The sites for the supported-sites list (main domain and name)
 		public static readonly IReadOnlyList<SiteInfo> SupportedSites = new[]
 		{
-			new SiteInfo { Domain = "comicextra.me", Name = "ComicExtra" },
+			new SiteInfo { Domain = "comicextra.net", Name = "ComicExtra" },
 			new SiteInfo { Domain = "readallcomics.com", Name = "ReadAllComics" },
 			new SiteInfo { Domain = "readcomiconline.li", Name = "ReadComicOnline" },
 			new SiteInfo { Domain = "mangadex.org", Name = "MangaDex" },
 			new SiteInfo { Domain = "mangakakalot.com", Name = "MangaKakalot" },
 			new SiteInfo { Domain = "manganato.com", Name = "Manganato" },
-			new SiteInfo { Domain = "mangatown.com", Name = "MangaTown" }
+			new SiteInfo { Domain = "mangatown.com", Name = "MangaTown" },
+			new SiteInfo { Domain = "mangareader.tv", Name = "MangaReader" }
 		};
 
 		public static string ToolFolder { get; set; }
