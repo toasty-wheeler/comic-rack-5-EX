@@ -793,7 +793,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private void UpdateSitesLink()
 		{
-			int count = Manager.Catalog.Sites.Select(s => s.Domain).Distinct().Count();
+			int count = SupportedSitesDialog.Rows(Manager.Catalog.Sites).Count;
 			lnkSites.Text = $"Supported sites ({count})";
 		}
 
@@ -1200,7 +1200,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				this.sites = sites;
 				Text = "Supported Sites";
 				StartPosition = FormStartPosition.CenterParent;
-				Size = new Size(560, 620);
+				Size = new Size(660, 620);
 				MinimizeBox = false;
 				ShowInTaskbar = false;
 				Padding = new Padding(8);
@@ -1210,9 +1210,10 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				list.Dock = DockStyle.Fill;
 				list.View = View.Details;
 				list.FullRowSelect = true;
-				list.Columns.Add("Domain", 220);
-				list.Columns.Add("Name", 200);
-				list.Columns.Add("18+", 50);
+				list.Columns.Add("Domain", 190);
+				list.Columns.Add("Name", 160);
+				list.Columns.Add("Downloaded by", 200);
+				list.Columns.Add("18+", 40);
 				list.DoubleClick += (s, e) =>
 				{
 					if (list.SelectedItems.Count > 0)
@@ -1224,7 +1225,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				{
 					Dock = DockStyle.Bottom,
 					Height = 36,
-					Text = "Site modules come from the HDoujin Downloader project (MIT license). Other sites are tried with a generic image grabber."
+					Text = "Site modules come from the HDoujin Downloader project (MIT license); comics-downloader is Girbons' separate program (MIT), "
+						+ "installed from its link on the Downloads tab. Other sites are tried with a generic image grabber."
 				};
 				Controls.Add(list);
 				Controls.Add(search);
@@ -1238,11 +1240,30 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				string filter = search.Text.Trim();
 				list.BeginUpdate();
 				list.Items.Clear();
-				foreach (SiteInfo site in sites.Where(s => s.Domain != "*" && (filter.Length == 0 || s.Domain.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 || s.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)).GroupBy(s => s.Domain).Select(g => g.First()))
+				foreach (var row in Rows(sites).Where(r => filter.Length == 0 || r.Site.Domain.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 || r.Site.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
 				{
-					list.Items.Add(new ListViewItem(new[] { site.Domain, site.Name, site.Adult ? "yes" : string.Empty }));
+					list.Items.Add(new ListViewItem(new[] { row.Site.Domain, row.Site.Name, row.By, row.Site.Adult ? "yes" : string.Empty }));
 				}
 				list.EndUpdate();
+			}
+
+			// One row per domain: site modules first (they're tried first), then the comics-downloader
+			// sites no module covers
+			public static List<(SiteInfo Site, string By)> Rows(IReadOnlyList<SiteInfo> sites)
+			{
+				bool installed = ComicsDownloaderTool.IsAvailable;
+				// A module whose site comics-downloader also reads has it as the backup when the module fails
+				List<(SiteInfo Site, string By)> rows = sites.Where(s => s.Domain != "*").GroupBy(s => s.Domain, StringComparer.OrdinalIgnoreCase)
+					.Select(g => (g.First(), installed && ComicsDownloaderTool.Supports("https://" + g.Key) ? "Site module, comics-downloader" : "Site module")).ToList();
+				foreach (SiteInfo site in ComicsDownloaderTool.SupportedSites)
+				{
+					string name = site.Domain.Substring(0, site.Domain.IndexOf('.'));
+					if (!rows.Any(r => r.Site.Domain.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0))
+					{
+						rows.Add((site, installed ? "comics-downloader" : "comics-downloader (not installed)"));
+					}
+				}
+				return rows.OrderBy(r => r.Site.Domain, StringComparer.OrdinalIgnoreCase).ToList();
 			}
 		}
 	}
