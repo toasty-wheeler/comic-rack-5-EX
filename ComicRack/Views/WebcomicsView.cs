@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using cYo.Common.Windows.Forms.Theme;
 using cYo.Projects.ComicRack.Downloader;
 using cYo.Projects.ComicRack.Downloader.Webcomics;
+using cYo.Projects.ComicRack.Downloader.Webcomics.Dosage;
 
 namespace cYo.Projects.ComicRack.Viewer.Views
 {
@@ -153,6 +154,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly Button btCheck = new Button();
 
+		private readonly Button btList = new Button();
+
 		private readonly NumericUpDown numInterval = new NumericUpDown();
 
 		private readonly CheckBox chkNotify = new CheckBox();
@@ -172,6 +175,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		private ToolStripMenuItem miDownloadNew;
 
 		private ToolStripMenuItem miDownloadEpisode;
+
+		private ToolStripMenuItem miDownloadArchive;
 
 		private Font boldFont;
 
@@ -196,12 +201,13 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				ColumnCount = 4,
+				ColumnCount = 5,
 				RowCount = 2,
 				Padding = new Padding(0, 0, 0, 6)
 			};
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
@@ -225,6 +231,10 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			btCheck.AutoSize = true;
 			btCheck.Click += (s, e) => CheckNow(null);
 			top.Controls.Add(btCheck, 3, 0);
+			btList.Text = "Comic List…";
+			btList.AutoSize = true;
+			btList.Click += (s, e) => ShowComicList();
+			top.Controls.Add(btList, 4, 0);
 
 			FlowLayoutPanel options = new FlowLayoutPanel
 			{
@@ -254,7 +264,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			lblStatus.ForeColor = SystemColors.GrayText;
 			options.Controls.Add(lblStatus);
 			top.Controls.Add(options, 0, 1);
-			top.SetColumnSpan(options, 4);
+			top.SetColumnSpan(options, 5);
 
 			SetupList(lvComics);
 			lvComics.Columns.Add("Webcomic", 260);
@@ -289,6 +299,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			});
 			miDownloadNew = new ToolStripMenuItem("Download New Episodes", null, (s, e) => DownloadEntries(SelectedComics().SelectMany(c => Read(() => c.Entries.Where(x => !x.Seen).Reverse().ToList()))));
 			comicMenu.Items.Add(miDownloadNew);
+			miDownloadArchive = new ToolStripMenuItem("Download Whole Archive", null, (s, e) => DownloadArchives(SelectedComics().Select(c => DosageCatalog.Find(c.DosageName)).Where(d => d != null)));
+			comicMenu.Items.Add(miDownloadArchive);
 			comicMenu.Items.Add("Mark All as Read", null, (s, e) => SelectedComics().ForEach(c => Monitor.MarkSeen(c)));
 			comicMenu.Items.Add("Check Now", null, (s, e) => CheckNow(SelectedComics()));
 			comicMenu.Items.Add(new ToolStripSeparator());
@@ -317,6 +329,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				miAutoDownload.Checked = list.Count > 0 && list.All(c => c.AutoDownload);
 				miAutoDownload.Enabled = list.Any(CanDownload);
 				miDownloadNew.Enabled = list.Any(c => CanDownload(c) && Read(() => c.UnseenCount) > 0);
+				miDownloadArchive.Visible = list.Any(c => c.Source == WebcomicSource.Dosage);
 			};
 
 			SetupList(lvEpisodes);
@@ -519,7 +532,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 					{
 						WebcomicEntry latest = c.Latest;
 						int unseen = c.UnseenCount;
-						string source = c.Source == WebcomicSource.Feed ? "Feed: " + UrlUtility.Host(c.FeedUrl) : c.Source == WebcomicSource.MangaDownloader ? "manga-downloader" : "Site: " + (DownloaderView.Manager.Catalog.FindSite(c.PageUrl)?.Name ?? UrlUtility.Host(c.PageUrl));
+						string source = c.Source == WebcomicSource.Feed ? "Feed: " + UrlUtility.Host(c.FeedUrl) : c.Source == WebcomicSource.MangaDownloader ? "manga-downloader" : c.Source == WebcomicSource.Dosage ? "dosage: " + (DosageCatalog.Find(c.DosageName)?.Family ?? UrlUtility.Host(c.PageUrl)) : "Site: " + (DownloaderView.Manager.Catalog.FindSite(c.PageUrl)?.Name ?? UrlUtility.Host(c.PageUrl));
 						if (c.AutoDownload)
 						{
 							source += " (auto-download)";
@@ -598,7 +611,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			}
 			else if (lvComics.Items.Count == 0)
 			{
-				lblStatus.Text = "Paste the link of a webcomic (or of its RSS feed) and click Follow.";
+				lblStatus.Text = "Paste the link of a webcomic (or of its RSS feed) and click Follow, or pick one of about 1900 from the Comic List.";
 			}
 			else
 			{
@@ -655,7 +668,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			}
 			if (url.Length == 0)
 			{
-				MessageBox.Show(this, "Paste the link (URL) of a webcomic's page, or of its RSS or Atom feed.\n\nComicRack finds the comic's feed by itself. Sites without a feed can be followed when a download module supports them (the page listing all chapters).", "Webcomics", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				MessageBox.Show(this, "Paste the link (URL) of a webcomic's page, or of its RSS or Atom feed.\n\nComicRack finds the comic's feed by itself. Sites without a feed can be followed when a download module supports them (the page listing all chapters), or when the comic is in the Comic List (about 1900 webcomics, from the dosage project).", "Webcomics", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				txtUrl.Focus();
 				return;
 			}
@@ -720,6 +733,86 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			Monitor.Update(() => list.ForEach(x => x.Seen = true));
 		}
 
+		private void ShowComicList()
+		{
+			using (DosageListDialog dialog = new DosageListDialog())
+			{
+				if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedComics.Count == 0)
+				{
+					return;
+				}
+				if (dialog.DownloadArchive)
+				{
+					DownloadArchives(dialog.SelectedComics);
+				}
+				else
+				{
+					FollowDosage(dialog.SelectedComics);
+				}
+			}
+		}
+
+		private void FollowDosage(IList<DosageComic> comics)
+		{
+			if (adding)
+			{
+				return;
+			}
+			adding = true;
+			UpdateStatus();
+			Task.Run(() =>
+			{
+				List<Webcomic> added = new List<Webcomic>();
+				List<string> errors = new List<string>();
+				foreach (DosageComic comic in comics)
+				{
+					try
+					{
+						added.Add(Monitor.AddDosage(comic, CancellationToken.None));
+					}
+					catch (Exception e)
+					{
+						errors.Add(comic.Title + ": " + e.GetBaseException().Message);
+					}
+				}
+				return Tuple.Create(added, errors);
+			}).ContinueWith(t => BeginInvokeSafe(() =>
+			{
+				adding = false;
+				FillComics();
+				HashSet<Webcomic> added = new HashSet<Webcomic>(t.Result.Item1);
+				foreach (ListViewItem item in lvComics.Items)
+				{
+					item.Selected = item.Tag is Webcomic w && added.Contains(w);
+					if (item.Selected)
+					{
+						item.EnsureVisible();
+					}
+				}
+				UpdateStatus();
+				if (t.Result.Item2.Count > 0)
+				{
+					MessageBox.Show(this, string.Join("\n", t.Result.Item2.Take(10)), "Webcomics", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				}
+			}));
+		}
+
+		// Every strip of the comic, packed into books of 100 strips
+		private void DownloadArchives(IEnumerable<DosageComic> comics)
+		{
+			List<DosageComic> list = comics.Distinct().ToList();
+			if (list.Count == 0)
+			{
+				return;
+			}
+			DownloadOptions options = DownloaderView.OptionsFromSettings();
+			foreach (DosageComic comic in list)
+			{
+				DownloaderView.Manager.Add(DosageLinks.ArchiveLink(comic), options);
+			}
+			ShowDownloads();
+		}
+
 		private void DownloadEntries(IEnumerable<WebcomicEntry> entries)
 		{
 			List<WebcomicEntry> list = entries.Where(x => !string.IsNullOrEmpty(x.Link) && CanDownloadLink(x.Link)).ToList();
@@ -733,6 +826,11 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				DownloaderView.Manager.Add(x.Link, options);
 			}
 			Monitor.Update(() => list.ForEach(x => x.Seen = true));
+			ShowDownloads();
+		}
+
+		private void ShowDownloads()
+		{
 			Control parent = Parent;
 			while (parent != null && !(parent is DownloaderView))
 			{
@@ -744,7 +842,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		// A site module supports it, or it is a chapter that manga-downloader found
 		private static bool CanDownloadLink(string link)
 		{
-			return link.Contains(MangaDownloaderTool.ChapterFragment) || DownloaderView.Manager.Catalog.FindSite(link) != null;
+			return link.Contains(MangaDownloaderTool.ChapterFragment) || DosageLinks.IsDosageLink(link) || DownloaderView.Manager.Catalog.FindSite(link) != null;
 		}
 
 		private bool CanDownload(Webcomic c)

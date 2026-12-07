@@ -17,6 +17,9 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Prelude.lua" LogicalName="Prelude.lua" />
+    <!-- Webcomic definitions exported from dosage (MIT, see Webcomics\Dosage\export_dosage.py) -->
+    <EmbeddedResource Include="Webcomics\Dosage\DosageComics.json" LogicalName="DosageComics.json" />
+    <None Include="Webcomics\Dosage\LICENSE-dosage.txt" Link="Licenses\dosage.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- HDoujin Downloader site modules (MIT), shipped next to the executable -->
     <None Include="Modules\**\*" Link="DownloaderModules\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

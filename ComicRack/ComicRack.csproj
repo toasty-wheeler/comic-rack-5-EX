@@ -39,6 +39,7 @@
     </PropertyGroup>
     <ItemGroup>
         <Reference Include="System.Design" />
+        <Reference Include="System.Security" />
         <Reference Include="System.Web.Services" />
     </ItemGroup>
     <ItemGroup>

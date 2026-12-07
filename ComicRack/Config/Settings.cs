@@ -440,6 +440,24 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		} = "Cbz";
 
+		// Address of the user's Kapowarr server
+		[Browsable(false)]
+		[DefaultValue(null)]
+		public string KapowarrUrl
+		{
+			get;
+			set;
+		}
+
+		// Kapowarr's API key, encrypted for the Windows user (DPAPI)
+		[Browsable(false)]
+		[DefaultValue(null)]
+		public string KapowarrApiKeyProtected
+		{
+			get;
+			set;
+		}
+
 		[Browsable(false)]
 		[DefaultValue(true)]
 		public bool DownloaderAddToLibrary

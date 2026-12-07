@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using HtmlAgilityPack;
 using Newtonsoft.Json;
+using cYo.Projects.ComicRack.Downloader.Webcomics.Dosage;
 
 namespace cYo.Projects.ComicRack.Downloader.Webcomics
 {
@@ -15,7 +16,9 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 		// The chapter list of the site's download module
 		Chapters,
 		// The chapter list read by manga-downloader
-		MangaDownloader
+		MangaDownloader,
+		// Strip pages read with dosage's comic list (DosageName)
+		Dosage
 	}
 
 	public class WebcomicEntry
@@ -44,6 +47,9 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 		public string FeedUrl { get; set; }
 
 		public WebcomicSource Source { get; set; }
+
+		// The dosage comic (Source Dosage)
+		public string DosageName { get; set; }
 
 		public DateTime AddedAt { get; set; }
 
@@ -170,10 +176,21 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 			{
 				throw new WebcomicException("Please enter the link (URL) of a webcomic page or of its RSS feed.");
 			}
-			Webcomic webcomic = Discover(url, cancel);
+			return AddNew(Discover(url, cancel));
+		}
+
+		// Follows a comic from dosage's list (reads its newest strips; they count as seen)
+		public Webcomic AddDosage(DosageComic comic, CancellationToken cancel)
+		{
+			return AddNew(NewFromDosage(comic, cancel));
+		}
+
+		private Webcomic AddNew(Webcomic webcomic)
+		{
 			lock (Sync)
 			{
-				Webcomic existing = webcomics.FirstOrDefault(w => SameUrl(w.PageUrl, webcomic.PageUrl) || (w.FeedUrl != null && SameUrl(w.FeedUrl, webcomic.FeedUrl)));
+				Webcomic existing = webcomics.FirstOrDefault(w => SameUrl(w.PageUrl, webcomic.PageUrl) || (w.FeedUrl != null && SameUrl(w.FeedUrl, webcomic.FeedUrl))
+					|| (w.DosageName != null && string.Equals(w.DosageName, webcomic.DosageName, StringComparison.OrdinalIgnoreCase)));
 				if (existing != null)
 				{
 					throw new WebcomicException($"\"{existing.Title}\" is already in the list.");
@@ -305,8 +322,18 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 		// Adds episodes not seen before (at the top, newest first); returns the new ones
 		private static List<WebcomicEntry> Merge(Webcomic webcomic, List<WebcomicEntry> fetched)
 		{
-			HashSet<string> known = new HashSet<string>(webcomic.Entries.Select(e => e.Id));
-			List<WebcomicEntry> added = fetched.Where(e => !known.Contains(e.Id)).ToList();
+			Dictionary<string, WebcomicEntry> known = webcomic.Entries.GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.First());
+			// Known episodes keep their state; a better link replaces the old one (a dosage strip
+			// first seen on the comic's front page is later found at its own address)
+			foreach (WebcomicEntry e in fetched)
+			{
+				if (known.TryGetValue(e.Id, out WebcomicEntry old) && !string.IsNullOrEmpty(e.Link) && old.Link != e.Link && webcomic.Source == WebcomicSource.Dosage)
+				{
+					old.Link = e.Link;
+					old.Title = e.Title;
+				}
+			}
+			List<WebcomicEntry> added = fetched.Where(e => !known.ContainsKey(e.Id)).ToList();
 			if (added.Count == 0)
 			{
 				return added;
@@ -340,6 +367,16 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 					throw new WebcomicException("The feed address no longer returns a feed");
 				}
 				return FromFeed(FeedReader.Parse(r.Text, r.Url));
+			}
+			if (webcomic.Source == WebcomicSource.Dosage)
+			{
+				DosageComic comic = DosageCatalog.Find(webcomic.DosageName) ?? throw new WebcomicException("This webcomic is no longer in ComicRack's dosage comic list");
+				HashSet<string> known;
+				lock (Sync)
+				{
+					known = new HashSet<string>(webcomic.Entries.Select(e => e.Id));
+				}
+				return FromDosage(comic, known, cancel);
 			}
 			if (webcomic.Source == WebcomicSource.MangaDownloader)
 			{
@@ -397,6 +434,65 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 			};
 		}
 
+		// Strip pages read when a dosage comic is added, and at most per check
+		private const int DosageFirstRead = 10;
+
+		private const int DosageCheckPages = 30;
+
+		// Newest first, back to the first strip already known
+		private static List<WebcomicEntry> FromDosage(DosageComic comic, HashSet<string> known, CancellationToken cancel)
+		{
+			List<WebcomicEntry> list = new List<WebcomicEntry>();
+			List<DosageStrip> strips = new List<DosageStrip>();
+			foreach (DosageStrip strip in new DosageScraper(comic).Walk(null, known.Count == 0 ? DosageFirstRead : DosageCheckPages, cancel))
+			{
+				WebcomicEntry entry = new WebcomicEntry
+				{
+					// Strip pages can change (the front page shows the newest strip); images don't
+					Id = "dosage:" + System.Text.RegularExpressions.Regex.Replace(strip.Images[0], @"^https?://", string.Empty),
+					Title = DosageScraper.ShortTitle(comic, strip),
+					Link = DosageLinks.StripLink(comic, strip.PageUrl)
+				};
+				if (list.Any(e => e.Id == entry.Id))
+				{
+					break;
+				}
+				list.Add(entry);
+				strips.Add(strip);
+				if (known.Contains(entry.Id))
+				{
+					break;
+				}
+			}
+			// Sites that give every strip the same page title: number them instead
+			foreach (IGrouping<string, int> same in Enumerable.Range(0, list.Count).GroupBy(i => list[i].Title).Where(g => g.Count() > 1))
+			{
+				foreach (int i in same)
+				{
+					list[i].Title = DosageScraper.StripLabel(strips[i]);
+				}
+			}
+			return list;
+		}
+
+		private static Webcomic NewFromDosage(DosageComic comic, CancellationToken cancel)
+		{
+			List<WebcomicEntry> entries = FromDosage(comic, new HashSet<string>(), cancel);
+			if (entries.Count == 0)
+			{
+				throw new WebcomicException($"No strips of {comic.Title} were found. The site may have changed since ComicRack's copy of the dosage comic list was made.");
+			}
+			return new Webcomic
+			{
+				Title = comic.Title,
+				PageUrl = comic.Url,
+				Source = WebcomicSource.Dosage,
+				DosageName = comic.Name,
+				Entries = Seen(entries),
+				CheckedAt = DateTime.UtcNow
+			};
+		}
+
 		private static List<WebcomicEntry> FromFeed(Feed feed)
 		{
 			List<WebcomicEntry> entries = feed.Items.Select(i => new WebcomicEntry
@@ -430,6 +526,18 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 
 		private Webcomic Discover(string url, CancellationToken cancel)
 		{
+			// A comic in dosage's list (and no site module): its strips can be downloaded, which a feed's can't
+			if (catalog().FindSite(url) == null && DosageCatalog.FindByUrl(url) is DosageComic dosage)
+			{
+				try
+				{
+					return NewFromDosage(dosage, cancel);
+				}
+				catch (WebcomicException)
+				{
+					// The site changed: try its feed
+				}
+			}
 			HttpSession session = new HttpSession();
 			HttpResult page = session.Request("GET", url, null, null, null, null, true, cancel);
 			if (!page.IsSuccess && catalog().FindSite(url) == null && ListWithTool(url, cancel) is MangaDownloaderTool.Listing direct)

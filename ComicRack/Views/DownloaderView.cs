@@ -47,6 +47,10 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly LinkLabel lnkTool = new LinkLabel();
 
+		private readonly LinkLabel lnkComicsTool = new LinkLabel();
+
+		private readonly LinkLabel lnkKapowarr = new LinkLabel();
+
 		private readonly ListView lvJobs = new ListView();
 
 		private readonly TextBox txtLog = new TextBox();
@@ -82,6 +86,9 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		// ComicRack's copy of manga-downloader
 		public static string ToolFolder => Path.Combine(Program.Paths.ApplicationDataPath, "Tools", "manga-downloader");
 
+		// ComicRack's copy of comics-downloader
+		public static string ComicsToolFolder => Path.Combine(Program.Paths.ApplicationDataPath, "Tools", "comics-downloader");
+
 		public static string BrowserExtensionFolder => Path.Combine(Application.StartupPath, "BrowserExtension");
 
 		private static BrowserBridge browserBridge;
@@ -93,6 +100,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				if (manager == null)
 				{
 					MangaDownloaderTool.ToolFolder = ToolFolder;
+					ComicsDownloaderTool.ToolFolder = ComicsToolFolder;
 					manager = new DownloadManager(() => new ModuleCatalog(UserModulesFolder, BundledModulesFolder));
 					// Handled here rather than by the view, which may never be opened (browser downloads)
 					manager.JobCompleted += Manager_JobCompleted;
@@ -243,6 +251,16 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			lnkTool.LinkClicked += (s, e) => ManageTool();
 			UpdateToolLink();
 			options.Controls.Add(lnkTool);
+			lnkComicsTool.AutoSize = true;
+			lnkComicsTool.Margin = new Padding(6, 5, 6, 3);
+			lnkComicsTool.LinkClicked += (s, e) => ManageComicsTool();
+			UpdateComicsToolLink();
+			options.Controls.Add(lnkComicsTool);
+			lnkKapowarr.Text = "Kapowarr…";
+			lnkKapowarr.AutoSize = true;
+			lnkKapowarr.Margin = new Padding(6, 5, 6, 3);
+			lnkKapowarr.LinkClicked += (s, e) => ShowKapowarr();
+			options.Controls.Add(lnkKapowarr);
 			top.Controls.Add(options, 0, 2);
 			top.SetColumnSpan(options, 5);
 
@@ -414,7 +432,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			this.Theme();
 			if (ThemeManager.IsDarkModeEnabled)
 			{
-				foreach (LinkLabel link in new[] { lnkSites, lnkUpdate, lnkExtension, lnkTool })
+				foreach (LinkLabel link in new[] { lnkSites, lnkUpdate, lnkExtension, lnkTool, lnkComicsTool, lnkKapowarr })
 				{
 					link.LinkColor = Color.FromArgb(110, 170, 255);
 					link.ActiveLinkColor = Color.FromArgb(160, 200, 255);
@@ -725,7 +743,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		// Opens the download's page in the default browser, where the ComicRack extension can send it
 		private void OpenSelectedInBrowser()
 		{
-			foreach (string url in SelectedJobs().Select(j => MangaDownloaderTool.SplitChapterLink(j.Url, out _)).Distinct().Take(10))
+			foreach (string url in SelectedJobs().Select(j => Downloader.Webcomics.Dosage.DosageLinks.PageUrl(MangaDownloaderTool.SplitChapterLink(j.Url, out _))).Distinct().Take(10))
 			{
 				if (Uri.TryCreate(url, UriKind.Absolute, out Uri uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
 				{
@@ -913,6 +931,120 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		}
 
 		#endregion
+
+		#region comics-downloader
+
+		private bool comicsToolBusy;
+
+		private void UpdateComicsToolLink()
+		{
+			ComicsDownloaderTool.ToolFolder = ComicsToolFolder;
+			if (comicsToolBusy)
+			{
+				return;
+			}
+			string exe = ComicsDownloaderTool.FindExecutable();
+			string version = ComicsDownloaderTool.InstalledVersion;
+			bool own = exe != null && exe.StartsWith(ComicsToolFolder, StringComparison.OrdinalIgnoreCase);
+			lnkComicsTool.Text = exe == null ? "Get comics-downloader (comic sites)…" : "comics-downloader" + (version != null && own ? " " + version : string.Empty) + "…";
+		}
+
+		private void ManageComicsTool()
+		{
+			if (comicsToolBusy)
+			{
+				return;
+			}
+			ComicsDownloaderTool.ToolFolder = ComicsToolFolder;
+			string exe = ComicsDownloaderTool.FindExecutable();
+			if (exe == null)
+			{
+				string text = "comics-downloader is a separate, open-source program (by Girbons, MIT license) that downloads comics and manga from "
+					+ "ReadComicOnline, ReadAllComics, ComicExtra, MangaDex, MangaKakalot, Manganato and MangaTown.\n\n"
+					+ "ComicRack uses it for links of those sites that no site module can download. "
+					+ "Files are saved in the folder chosen on this tab, as CBZ (or PDF when PDF is chosen).\n\n"
+					+ $"Download the Windows version from {ComicsDownloaderTool.ProjectUrl}/releases now (about 15 MB)? "
+					+ $"The project publishes no checksums, so ComicRack only installs releases whose checksum it knows; it is installed into:\n{ComicsToolFolder}";
+				if (MessageBox.Show(this, text, "comics-downloader", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+				{
+					InstallComicsTool(false);
+				}
+				return;
+			}
+			if (!exe.StartsWith(ComicsToolFolder, StringComparison.OrdinalIgnoreCase))
+			{
+				MessageBox.Show(this, "ComicRack uses the comics-downloader installed at:\n" + exe + "\n\nUpdate it the way you installed it.", "comics-downloader", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				return;
+			}
+			string installed = ComicsDownloaderTool.InstalledVersion;
+			comicsToolBusy = true;
+			lnkComicsTool.Text = "Checking for a new comics-downloader…";
+			Task.Run(() => ComicsDownloaderTool.LatestVersionAsync(System.Threading.CancellationToken.None)).ContinueWith(t => BeginInvokeSafe(() =>
+			{
+				comicsToolBusy = false;
+				UpdateComicsToolLink();
+				if (t.IsFaulted)
+				{
+					MessageBox.Show(this, "Could not check for a new version:\n" + t.Exception.GetBaseException().Message, "comics-downloader", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					return;
+				}
+				string latest = t.Result;
+				if (latest == null || latest == installed)
+				{
+					DialogResult r = MessageBox.Show(this, $"comics-downloader {installed} is the latest version.\n\nOpen its list of supported sites?", "comics-downloader", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+					if (r == DialogResult.Yes)
+					{
+						Process.Start(ComicsDownloaderTool.ProjectUrl + "#supported-sites");
+					}
+					return;
+				}
+				if (MessageBox.Show(this, $"comics-downloader {latest} is available (installed: {installed ?? "unknown"}). Update now?", "comics-downloader", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+				{
+					InstallComicsTool(false);
+				}
+			}));
+		}
+
+		private void InstallComicsTool(bool allowUnverified)
+		{
+			comicsToolBusy = true;
+			lnkComicsTool.Enabled = false;
+			Progress<string> progress = new Progress<string>(s => lnkComicsTool.Text = "comics-downloader: " + s + "…");
+			Task.Run(() => ComicsDownloaderTool.InstallLatestAsync(allowUnverified, progress, System.Threading.CancellationToken.None)).ContinueWith(t => BeginInvokeSafe(() =>
+			{
+				comicsToolBusy = false;
+				lnkComicsTool.Enabled = true;
+				UpdateComicsToolLink();
+				if (t.IsFaulted && t.Exception.GetBaseException() is ComicsDownloaderTool.UnverifiedReleaseException unverified)
+				{
+					string text = $"comics-downloader {unverified.Version} is newer than the versions ComicRack knows, and the project publishes no checksums, "
+						+ "so ComicRack cannot verify that the download is the file the author released.\n\nInstall it anyway?";
+					if (MessageBox.Show(this, text, "comics-downloader", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+					{
+						InstallComicsTool(true);
+					}
+				}
+				else if (t.IsFaulted)
+				{
+					MessageBox.Show(this, "Could not install comics-downloader:\n" + t.Exception.GetBaseException().Message, "comics-downloader", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				}
+				else
+				{
+					MessageBox.Show(this, $"comics-downloader {t.Result} is installed. Links of its sites that no site module supports are now downloaded with it.", "comics-downloader", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				}
+			}));
+		}
+
+		#endregion
+
+		private void ShowKapowarr()
+		{
+			using (KapowarrDialog dialog = new KapowarrDialog())
+			{
+				dialog.ShowDialog(this);
+			}
+		}
+
 
 		private void ShowBrowserExtensionHelp()
 		{

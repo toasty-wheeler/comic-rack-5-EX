@@ -51,7 +51,7 @@ namespace cYo.Projects.ComicRack.Downloader
 
 	// Runs one download job: executes the site module (GetInfo / GetChapters / GetPages),
 	// downloads the images and packs every gallery or chapter into the selected format.
-	public class GalleryDownloader
+	public partial class GalleryDownloader
 	{
 		private readonly ModuleCatalog catalog;
 
@@ -84,8 +84,20 @@ namespace cYo.Projects.ComicRack.Downloader
 			try
 			{
 				job.StatusText = "Starting";
+				// Webcomic strips from dosage's comic list
+				if (TryDosage(ref tempRoot))
+				{
+					Complete();
+					return;
+				}
 				bool chapterLink = job.Url.Contains(MangaDownloaderTool.ChapterFragment);
 				SiteInfo site = chapterLink ? null : catalog.FindSite(job.Url);
+				// No working module (ReadComicOnline's is closed source): comics-downloader, when installed
+				if (site == null && !chapterLink && TryComicsDownloader())
+				{
+					Complete();
+					return;
+				}
 				// No working module: manga-downloader, when installed, before the generic module
 				if (site == null && (chapterLink || MangaDownloaderTool.IsAvailable) && TryMangaDownloader())
 				{
@@ -108,11 +120,11 @@ namespace cYo.Projects.ComicRack.Downloader
 					RunModule(site, moduleFile, ref tempRoot);
 				}
 				catch (Exception e) when ((e is ModuleException || e is InterpreterException) && site != null && job.OutputFiles.Length == 0
-					&& !cancel.IsCancellationRequested && MangaDownloaderTool.IsAvailable)
+					&& !cancel.IsCancellationRequested && (MangaDownloaderTool.IsAvailable || ComicsDownloaderCanTry(job.Url)))
 				{
-					// A broken module (the site changed): manga-downloader may still know the site
+					// A broken module (the site changed): comics-downloader or manga-downloader may still know the site
 					job.WriteLog($"The {job.Site} module failed: {FirstLine(e.Message)}");
-					if (!TryMangaDownloader())
+					if (!TryComicsDownloader() && !(MangaDownloaderTool.IsAvailable && TryMangaDownloader()))
 					{
 						throw;
 					}

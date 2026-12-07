@@ -189,7 +189,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 		}
 
-		private static async Task<string> GetString(HttpClient http, string url, CancellationToken cancel)
+		internal static async Task<string> GetString(HttpClient http, string url, CancellationToken cancel)
 		{
 			using (HttpResponseMessage r = await http.GetAsync(url, cancel))
 			{
@@ -198,7 +198,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 		}
 
-		private class GitHubRelease
+		internal class GitHubRelease
 		{
 			[JsonProperty("tag_name")]
 			public string TagName { get; set; }
@@ -207,7 +207,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			public List<GitHubAsset> Assets { get; set; }
 		}
 
-		private class GitHubAsset
+		internal class GitHubAsset
 		{
 			[JsonProperty("name")]
 			public string Name { get; set; }
@@ -328,6 +328,18 @@ namespace cYo.Projects.ComicRack.Downloader
 		public static RunResult Run(IEnumerable<string> args, string stdinText, Action<string> onLine, CancellationToken cancel)
 		{
 			string exe = FindExecutable() ?? throw new ToolException("manga-downloader isn't installed", null);
+			// No browser (see above), no colors
+			Dictionary<string, string> environment = new Dictionary<string, string>
+			{
+				["MANGA_DOWNLOADER_BROWSER"] = Path.Combine(Path.GetTempPath(), "ComicRack-no-browser", "none.exe"),
+				["NO_COLOR"] = "1"
+			};
+			return RunProcess(exe, args, environment, stdinText, onLine, cancel);
+		}
+
+		// Runs a command line program hidden; each output line (ANSI colors removed) goes to onLine
+		internal static RunResult RunProcess(string exe, IEnumerable<string> args, IDictionary<string, string> environment, string stdinText, Action<string> onLine, CancellationToken cancel)
+		{
 			ProcessStartInfo psi = new ProcessStartInfo(exe, string.Join(" ", args.Select(Quote)))
 			{
 				UseShellExecute = false,
@@ -339,9 +351,10 @@ namespace cYo.Projects.ComicRack.Downloader
 				StandardErrorEncoding = Encoding.UTF8,
 				WorkingDirectory = Path.GetTempPath()
 			};
-			// No browser (see above), no colors
-			psi.EnvironmentVariables["MANGA_DOWNLOADER_BROWSER"] = Path.Combine(Path.GetTempPath(), "ComicRack-no-browser", "none.exe");
-			psi.EnvironmentVariables["NO_COLOR"] = "1";
+			foreach (KeyValuePair<string, string> v in environment ?? new Dictionary<string, string>())
+			{
+				psi.EnvironmentVariables[v.Key] = v.Value;
+			}
 			StringBuilder output = new StringBuilder();
 			StringBuilder errors = new StringBuilder();
 			using (Process p = new Process { StartInfo = psi })
@@ -427,7 +440,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			return new ToolException("manga-downloader: " + message, all.Trim());
 		}
 
-		private static string Quote(string arg)
+		internal static string Quote(string arg)
 		{
 			if (arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0)
 			{
