@@ -365,7 +365,7 @@ namespace cYo.Projects.ComicRack.Downloader
 		{
 			if (IsBotChallenge(r))
 			{
-				return new ScriptRuntimeException($"{UrlUtility.Host(url)} answered with a Cloudflare bot check, which ComicRack can't pass. Open the page in your browser and send it with the ComicRack browser extension instead.");
+				return new ScriptRuntimeException($"{UrlUtility.Host(url)} answered with a Cloudflare bot check, which ComicRack can't pass. " + DownloadJob.BrowserHint);
 			}
 			return new ScriptRuntimeException($"HTTP {r.StatusCode} {r.StatusDescription} ({url})");
 		}

@@ -58,6 +58,11 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		private float progress;
 
+		// Ends the error of downloads that only work through the user's browser (Cloudflare checks)
+		public const string BrowserHint = "Open the page in your browser and send it with the ComicRack browser extension instead.";
+
+		public bool NeedsBrowser => status == DownloadStatus.Failed && Error != null && Error.Contains(BrowserHint);
+
 		public Guid Id { get; } = Guid.NewGuid();
 
 		public string Url { get; }

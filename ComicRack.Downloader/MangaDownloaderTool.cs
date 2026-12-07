@@ -421,7 +421,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 			if (all.IndexOf("MANGA_DOWNLOADER_BROWSER", StringComparison.Ordinal) >= 0 || Regex.IsMatch(all, @"(?i)no (chromium|supported )?browser"))
 			{
-				return new ToolException("This site needs manga-downloader's browser mode (a Cloudflare check or JavaScript), which ComicRack doesn't use. Open the page in your browser and send it with the ComicRack browser extension instead.", all.Trim());
+				return new ToolException("This site needs manga-downloader's browser mode (a Cloudflare check or JavaScript), which ComicRack doesn't use. " + DownloadJob.BrowserHint, all.Trim());
 			}
 			string message = all.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith("- saved file")).LastOrDefault() ?? $"manga-downloader stopped with exit code {r.ExitCode}";
 			return new ToolException("manga-downloader: " + message, all.Trim());

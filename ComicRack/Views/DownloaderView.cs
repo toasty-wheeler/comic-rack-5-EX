@@ -51,6 +51,13 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly TextBox txtLog = new TextBox();
 
+		// Shown under the list when the selected download failed on a Cloudflare check
+		private readonly TableLayoutPanel browserBar = new TableLayoutPanel();
+
+		private readonly Label lblBrowser = new Label();
+
+		private readonly Button btBrowser = new Button();
+
 		private readonly ContextMenuStrip jobMenu = new ContextMenuStrip();
 
 		private readonly Timer clipboardTimer = new Timer { Interval = 1000 };
@@ -252,7 +259,18 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			lvJobs.DrawItem += (s, e) => { };
 			lvJobs.DrawSubItem += DrawJobSubItem;
 			lvJobs.SelectedIndexChanged += (s, e) => UpdateLog();
-			lvJobs.DoubleClick += (s, e) => OpenSelected();
+			lvJobs.DoubleClick += (s, e) =>
+			{
+				// A download blocked by a Cloudflare check opens its page instead
+				if (SelectedJobs().FirstOrDefault() is DownloadJob job && job.NeedsBrowser && job.OutputFiles.Length == 0)
+				{
+					OpenSelectedInBrowser();
+				}
+				else
+				{
+					OpenSelected();
+				}
+			};
 			lvJobs.KeyDown += (s, e) =>
 			{
 				if (e.KeyCode == Keys.Delete)
@@ -264,6 +282,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 			jobMenu.Items.Add("Open", null, (s, e) => OpenSelected());
 			jobMenu.Items.Add("Show in Folder", null, (s, e) => ShowSelectedInFolder());
+			jobMenu.Items.Add("Open Page in Browser", null, (s, e) => OpenSelectedInBrowser());
 			jobMenu.Items.Add(new ToolStripSeparator());
 			jobMenu.Items.Add("Retry", null, (s, e) => SelectedJobs().ToList().ForEach(Manager.Retry));
 			jobMenu.Items.Add("Cancel", null, (s, e) => SelectedJobs().ToList().ForEach(j => j.Cancel()));
@@ -292,6 +311,24 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				SplitterWidth = 6
 			};
 			split.Panel1.Controls.Add(lvJobs);
+			browserBar.Dock = DockStyle.Bottom;
+			browserBar.AutoSize = true;
+			browserBar.ColumnCount = 2;
+			browserBar.RowCount = 1;
+			browserBar.Padding = new Padding(0, 4, 0, 0);
+			browserBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			browserBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+			browserBar.Visible = false;
+			lblBrowser.AutoSize = true;
+			lblBrowser.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+			lblBrowser.Margin = new Padding(0, 3, 6, 3);
+			lblBrowser.Text = "This site shows a Cloudflare check that ComicRack can't pass. Open the page, pass the check if it appears, then click the ComicRack extension's button.";
+			btBrowser.Text = "Open in Browser";
+			btBrowser.AutoSize = true;
+			btBrowser.Click += (s, e) => OpenSelectedInBrowser();
+			browserBar.Controls.Add(lblBrowser, 0, 0);
+			browserBar.Controls.Add(btBrowser, 1, 0);
+			split.Panel1.Controls.Add(browserBar);
 			split.Panel2.Controls.Add(txtLog);
 			// The view can be created while hidden or tiny, so only place the splitter once there is room for it
 			bool splitPlaced = false;
@@ -654,6 +691,11 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		private void UpdateLog()
 		{
 			DownloadJob job = SelectedJobs().FirstOrDefault();
+			bool needsBrowser = job != null && job.NeedsBrowser;
+			if (browserBar.Visible != needsBrowser)
+			{
+				browserBar.Visible = needsBrowser;
+			}
 			string text = job == null ? string.Empty : $"{job.Url}{Environment.NewLine}{job.Log}";
 			if (txtLog.Text != text)
 			{
@@ -677,6 +719,26 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			else
 			{
 				(Main?.OpenBooks ?? Program.MainForm?.OpenBooks)?.Open(file, inNewSlot: true);
+			}
+		}
+
+		// Opens the download's page in the default browser, where the ComicRack extension can send it
+		private void OpenSelectedInBrowser()
+		{
+			foreach (string url in SelectedJobs().Select(j => MangaDownloaderTool.SplitChapterLink(j.Url, out _)).Distinct().Take(10))
+			{
+				if (Uri.TryCreate(url, UriKind.Absolute, out Uri uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+				{
+					try
+					{
+						Process.Start(uri.AbsoluteUri);
+					}
+					catch (Exception e)
+					{
+						MessageBox.Show(this, "Could not open the browser:\n" + e.Message, "Downloads", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+						return;
+					}
+				}
 			}
 		}
 
