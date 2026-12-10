@@ -28,6 +28,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly Button btWebComic = new Button();
 
+		private readonly Button btBrowseWebComics = new Button();
+
 		private readonly ComboBox cbFormat = new ComboBox();
 
 		private readonly TextBox txtFolder = new TextBox();
@@ -174,13 +176,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				ColumnCount = 6,
+				ColumnCount = 7,
 				RowCount = 3,
 				Padding = new Padding(0, 0, 0, 6)
 			};
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
+			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -211,6 +214,15 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			btWebComic.AutoSize = true;
 			btWebComic.Click += (s, e) => AddWebComic(txtUrl.Text.Trim());
 			top.Controls.Add(btWebComic, 5, 0);
+			// About 1,800 web comics ready to add, from dosage's list
+			btBrowseWebComics.Text = "Browse Web Comics…";
+			btBrowseWebComics.AutoSize = true;
+			btBrowseWebComics.Click += (s, e) =>
+			{
+				SaveSettings();
+				WebComicBrowserDialog.Show(FindForm());
+			};
+			top.Controls.Add(btBrowseWebComics, 6, 0);
 
 			top.Controls.Add(MakeLabel("Save as:"), 0, 1);
 			cbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -279,7 +291,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			options.Controls.Add(lnkUpdate);
 			options.Controls.Add(lnkExtension);
 			top.Controls.Add(options, 0, 2);
-			top.SetColumnSpan(options, 6);
+			top.SetColumnSpan(options, 7);
 
 			lvJobs.Dock = DockStyle.Fill;
 			lvJobs.View = View.Details;

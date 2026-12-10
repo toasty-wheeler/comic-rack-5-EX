@@ -2051,6 +2051,8 @@ namespace cYo.Projects.ComicRack.Viewer
 				}
 				int index = items.IndexOf(update);
 				items.Insert(index + 1, new ToolStripMenuItem("Add Web Comic...", update.Image, (s, e) => AddWebComic()));
+				items.Insert(index + 2, new ToolStripMenuItem("Browse Web Comics...", null, (s, e) => WebComicBrowserDialog.Show(this)));
+				index++;
 				if (hourly == null)
 				{
 					hourly = new ToolStripMenuItem("Check Web Comics Every Hour")

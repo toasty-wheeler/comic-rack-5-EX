@@ -14,11 +14,13 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
   - The toolbar icon is ComicRack's, with a green dot on pages ComicRack has a site module for, and a green ✓ on comics you already downloaded. Clicking a ✓ page asks first; click again (or use the notification's button) to download a second copy.
 
 ### Web comics
+- **Browse Web Comics…** (Downloads tab, File and Tools menus) lists about 1,800 web comics ComicRack can read, with search and language, ended and 18+ filters. Choosing one saves it as a `.cbw` web comic and adds it to the library. The list and each site's reading rules come from [dosage](https://github.com/webcomics/dosage) (MIT licence); `tools/webcomics/export_dosage.py` rebuilds `WebComics.json` from a newer dosage. Comics whose dosage rules need custom code are left out.
 - **Add Web Comic…** (File and Tools menus, the Downloads tab, and right-click on a download or a News item) makes a web comic (`.cbw`) from a comic's web page or its RSS/Atom feed. Paste an address and press Detect: ComicRack finds the strip image, the "next" and "first" links, checks them on a second page and shows the first pages before you save.
   - If the comic's pages have a "next" link, the web comic starts at the first page and follows the links, so it has the whole archive. If they don't, it reads the pages the feed lists (older ones drop off as the feed moves on).
   - Pasting a feed address into the Downloads tab opens Add Web Comic.
   - The patterns can be edited by hand if a site needs it.
 - Web comics are checked for new pages every hour while ComicRack runs (File > Check Web Comics Every Hour, on by default).
+- `.cbw` files can now use XPath as well as regular expressions (`Kind="XPath"` on a part), take the link from a numbered regex group (`Group="1"`), and walk back from the newest page with a "previous" link (`Previous="true"` on the link part).
 - Web comic pages are now kept in the internet cache, as was intended. Before, every page was downloaded again each time a web comic was opened or updated, and a web comic couldn't open while its site was down.
 - Web comics only work for sites that send the comic in the page itself. Pages built by JavaScript, or behind a bot check, can't be read.
 
