@@ -474,6 +474,15 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		}
 
+		// Comic Shell Extension: ComicInfo tooltips and previews for .cbz/.cbr in Explorer (current user only)
+		[Browsable(false)]
+		[DefaultValue(true)]
+		public bool ExplorerShellExtension
+		{
+			get;
+			set;
+		} = true;
+
 		[Browsable(false)]
 		[DefaultValue(false)]
 		public bool DownloaderWebP

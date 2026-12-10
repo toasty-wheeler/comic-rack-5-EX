@@ -849,6 +849,8 @@ namespace cYo.Projects.ComicRack.Viewer
 			CoverViewItem.ThumbnailSizing = (Program.Settings.CoverThumbnailsSameSize ? CoverThumbnailSizing.Fit : CoverThumbnailSizing.None);
 			ComicBook.NewBooksChecked = Program.Settings.NewBooksChecked;
 			DeviceSyncFactory.SetExtraWifiDeviceAddresses(EngineConfiguration.Default.ExtraWifiDeviceAddresses + "," + Program.Settings.ExtraWifiDeviceAddresses);
+			bool shellExtension = Program.Settings.ExplorerShellExtension;
+			System.Threading.ThreadPool.QueueUserWorkItem(_ => ShellExtension.Apply(shellExtension));
 		}
 
 		private void SettingsChanged(object sender, EventArgs e)

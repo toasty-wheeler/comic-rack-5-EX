@@ -75,10 +75,31 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			}
 		}
 
+		private CheckBox chkShellExtension;
+
+		// Below the file associations in Explorer Integration
+		private void AddShellExtensionOption()
+		{
+			chkShellExtension = new CheckBox
+			{
+				AutoSize = true,
+				Location = new System.Drawing.Point(chkOverwriteAssociations.Left, chkOverwriteAssociations.Bottom + 6),
+				Text = "Show comic info and previews in Explorer (.cbz and .cbr)",
+				Enabled = ShellExtension.IsAvailable,
+				UseVisualStyleBackColor = true
+			};
+			new ToolTip().SetToolTip(chkShellExtension, "Hovering over a comic in Explorer shows its ComicInfo.xml details, and the preview pane (Alt+P) shows its pages.\n"
+				+ "Uses the Comic Shell Extension by theotocopulitos. Installed for your Windows account only; no administrator rights are needed.\n"
+				+ "Explorer may have to be restarted before it shows up or goes away.");
+			grpIntegration.Controls.Add(chkShellExtension);
+			grpIntegration.Height += chkShellExtension.Height + 8;
+		}
+
 		public PreferencesDialog()
 		{
 			LocalizeUtility.UpdateRightToLeft(this);
 			InitializeComponent();
+			AddShellExtensionOption();
 			lvPackages.Columns.ScaleDpi();
 			lvScripts.Columns.ScaleDpi();
 			this.RestorePosition();
@@ -131,6 +152,7 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			FillBackupOptions();
 			InitializeThemeOptions();
 			chkOverwriteAssociations.Checked = Program.Settings.OverwriteAssociations;
+			chkShellExtension.Checked = Program.Settings.ExplorerShellExtension;
 			if (!FileFormat.CanRegisterShell)
 			{
 				Win7.ShowShield(btAssociateExtensions);
@@ -991,6 +1013,11 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 				Program.Database.ClearBlackList();
 			}
 			Program.Settings.OverwriteAssociations = chkOverwriteAssociations.Checked;
+			if (Program.Settings.ExplorerShellExtension != chkShellExtension.Checked)
+			{
+				Program.Settings.ExplorerShellExtension = chkShellExtension.Checked;
+				ShellExtension.Apply(chkShellExtension.Checked);
+			}
 			Program.Settings.LookForShared = chkLookForShared.Checked;
 			Program.Settings.AutoConnectShares = chkAutoConnectShares.Checked;
 			CopyWatchFoldersToDatabase();
