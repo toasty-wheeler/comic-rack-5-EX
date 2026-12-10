@@ -1126,6 +1126,7 @@ namespace cYo.Projects.ComicRack.Viewer
 			try
 			{
 				ScriptUtility.Scripts?.Dispose();
+				Views.DownloaderView.SaveDownloads();
 				NetworkManager.Dispose();
 				SystemEvents.PowerModeChanged -= SystemEventsPowerModeChanged;
 				QueueManager.Dispose();

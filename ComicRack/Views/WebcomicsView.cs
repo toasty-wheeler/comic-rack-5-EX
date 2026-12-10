@@ -44,13 +44,35 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 						};
 						monitor.NewEntries += Monitor_NewEntries;
 						monitor.Changed += (s, e) => UnseenChanged?.Invoke(null, EventArgs.Empty);
+						WebComicArchives.Attach(monitor);
 					}
+					// The download folder may have been changed in the settings
+					monitor.ArchiveFolder = WebComicArchives.Folder;
 					return monitor;
 				}
 			}
 		}
 
 		public static int UnseenCount => Monitor.UnseenCount;
+
+		// Opens each comic's web comic file (.cbw): its saved pages, plus the site's when it can be read
+		private void OpenArchives(List<Webcomic> comics)
+		{
+			foreach (Webcomic c in comics.Take(5))
+			{
+				string file;
+				try
+				{
+					file = Monitor.EnsureArchive(c, network: false);
+				}
+				catch (Exception e)
+				{
+					MessageBox.Show(this, "The web comic file couldn't be made: " + e.Message, "Webcomics", MessageBoxButtons.OK, MessageBoxIcon.Error);
+					return;
+				}
+				Program.MainForm?.OpenBooks?.Open(file, inNewSlot: true);
+			}
+		}
 
 		// Raised (on any thread) when the number of new episodes may have changed
 		public static event EventHandler UnseenChanged;
@@ -163,6 +185,10 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly Button btList = new Button();
 
+		private readonly Button btWebComic = new Button();
+
+		private readonly Button btBrowseWebComics = new Button();
+
 		private readonly NumericUpDown numInterval = new NumericUpDown();
 
 		private readonly CheckBox chkNotify = new CheckBox();
@@ -208,12 +234,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				ColumnCount = 5,
+				ColumnCount = 7,
 				RowCount = 2,
 				Padding = new Padding(0, 0, 0, 6)
 			};
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -242,6 +270,20 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			btList.AutoSize = true;
 			btList.Click += (s, e) => ShowComicList();
 			top.Controls.Add(btList, 4, 0);
+			// A web comic file (.cbw) for a page: read from the site page by page
+			btWebComic.Text = "Add Web Comic…";
+			btWebComic.AutoSize = true;
+			btWebComic.Click += (s, e) =>
+			{
+				string url = txtUrl.Text.Trim();
+				Dialogs.WebComicDialog.Show(FindForm(), Uri.TryCreate(url, UriKind.Absolute, out _) ? url : null);
+			};
+			top.Controls.Add(btWebComic, 5, 0);
+			// About 1,800 web comics ready to add, from dosage's list
+			btBrowseWebComics.Text = "Browse Web Comics…";
+			btBrowseWebComics.AutoSize = true;
+			btBrowseWebComics.Click += (s, e) => Dialogs.WebComicBrowserDialog.Show(FindForm());
+			top.Controls.Add(btBrowseWebComics, 6, 0);
 
 			FlowLayoutPanel options = new FlowLayoutPanel
 			{
@@ -271,7 +313,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			lblStatus.ForeColor = SystemColors.GrayText;
 			options.Controls.Add(lblStatus);
 			top.Controls.Add(options, 0, 1);
-			top.SetColumnSpan(options, 5);
+			top.SetColumnSpan(options, 7);
 
 			SetupList(lvComics);
 			lvComics.Columns.Add("Webcomic", 260);
@@ -298,6 +340,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			};
 			lvComics.ContextMenuStrip = comicMenu;
 
+			comicMenu.Items.Add("Open Web Comic", null, (s, e) => OpenArchives(SelectedComics()));
 			comicMenu.Items.Add("Open Webcomic Page", null, (s, e) => OpenLinks(SelectedComics().Select(c => c.PageUrl)));
 			comicMenu.Items.Add("Open Newest Episode", null, (s, e) =>
 			{

@@ -487,7 +487,8 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 				{
 					return;
 				}
-				XmlUtility.Store(file, recipe.ToWebComic());
+				// Keeps the pages already saved in the file
+				cYo.Projects.ComicRack.Engine.IO.WebComicArchive.SaveRecipe(file, recipe.ToWebComic());
 			}
 			catch (Exception e)
 			{
@@ -495,6 +496,9 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 				return;
 			}
 			SavedFile = file;
+			// Followed when its feed or chapter list is found, so new episodes are saved in the file
+			string url = txtUrl.Text.Trim();
+			System.Threading.Tasks.Task.Run(() => WebcomicsView.Monitor.Adopt(file, url, System.Threading.CancellationToken.None));
 			if (chkAddToLibrary.Checked)
 			{
 				Program.Scanner.ScanFileOrFolder(file, all: true, removeMissing: false);

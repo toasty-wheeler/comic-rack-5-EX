@@ -13,6 +13,9 @@ namespace cYo.Projects.ComicRack.Downloader
 		// Strips per book when a whole webcomic is archived
 		private const int StripsPerArchiveBook = 100;
 
+		// Image URLs already in the web comic (.cbw) the strips go into; they aren't downloaded again
+		private HashSet<string> storedImages;
+
 		private bool TryDosage(ref string tempRoot)
 		{
 			if (!DosageLinks.TryParse(job.Url, out string pageUrl, out DosageComic comic, out bool archive))
@@ -29,6 +32,10 @@ namespace cYo.Projects.ComicRack.Downloader
 			Directory.CreateDirectory(tempRoot);
 			// An honest user agent, as dosage sends its own
 			session.UserAgent = DosageScraper.UserAgent;
+			if (!string.IsNullOrEmpty(job.Options.WebComicArchive) && File.Exists(job.Options.WebComicArchive))
+			{
+				storedImages = cYo.Projects.ComicRack.Engine.IO.WebComicArchive.Sources(job.Options.WebComicArchive);
+			}
 			DosageScraper scraper = new DosageScraper(comic, session);
 			GalleryInfo info = new GalleryInfo { Url = comic.Url, ModuleName = "dosage", AdultSite = comic.Adult };
 			info.Fields["Title"] = comic.Title;
@@ -65,6 +72,12 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 			job.WriteLog($"{strip.Title}: {strip.Images.Count} image(s)");
 			List<string> files = DownloadStripImages(strip, Path.Combine(tempRoot, "strip"), 0);
+			if (files.Count == 0)
+			{
+				job.WriteLog("This strip is already in the web comic " + Path.GetFileName(job.Options.WebComicArchive));
+				job.AddOutput(job.Options.WebComicArchive);
+				return;
+			}
 			ChapterEntry chapter = new ChapterEntry { Url = strip.PageUrl, Title = DosageScraper.ShortTitle(scraper.Comic, strip) };
 			job.StatusText = "Packing";
 			string output = ComicPackager.Pack(files, info, chapter, job.Options);
@@ -79,6 +92,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			job.StatusText = "Finding the newest strip";
 			List<List<string>> strips = new List<List<string>>();
 			bool reachedFirst = false;
+			int alreadyStored = 0;
 			try
 			{
 				int n = 0;
@@ -105,7 +119,15 @@ namespace cYo.Projects.ComicRack.Downloader
 						job.StatusText = $"Strip {n}: {strip.Title}";
 						try
 						{
-							strips.Add(DownloadStripImages(strip, Path.Combine(tempRoot, n.ToString("D6")), 0));
+							List<string> files = DownloadStripImages(strip, Path.Combine(tempRoot, n.ToString("D6")), 0);
+							if (files.Count > 0)
+							{
+								strips.Add(files);
+							}
+							else
+							{
+								alreadyStored++;
+							}
 						}
 						catch (Exception e) when (!(e is OperationCanceledException) && job.Options.SkipFailedPages)
 						{
@@ -128,11 +150,18 @@ namespace cYo.Projects.ComicRack.Downloader
 				PackArchive(info, strips, tempRoot, partial: true);
 				throw;
 			}
+			if (strips.Count == 0 && alreadyStored > 0)
+			{
+				job.WriteLog($"All {alreadyStored} strips are already in the web comic {Path.GetFileName(job.Options.WebComicArchive)}");
+				job.AddOutput(job.Options.WebComicArchive);
+				return;
+			}
 			if (strips.Count == 0)
 			{
 				throw new ModuleException("No strips were found (the site may have changed)");
 			}
-			job.WriteLog(reachedFirst ? $"Read all {strips.Count} strips" : $"Read {strips.Count} strips");
+			job.WriteLog((reachedFirst ? $"Read all {strips.Count} strips" : $"Read {strips.Count} strips")
+				+ (alreadyStored > 0 ? $" ({alreadyStored} more were already in the web comic)" : string.Empty));
 			PackArchive(info, strips, tempRoot, partial: false);
 		}
 
@@ -179,6 +208,10 @@ namespace cYo.Projects.ComicRack.Downloader
 			List<string> files = new List<string>();
 			for (int i = 0; i < strip.Images.Count; i++)
 			{
+				if (storedImages != null && storedImages.Contains(strip.Images[i]))
+				{
+					continue;
+				}
 				PageRequest request = new PageRequest { Index = firstIndex + i, Url = strip.Images[i], Referer = strip.PageUrl };
 				files.Add(DownloadImage(request, folder));
 			}

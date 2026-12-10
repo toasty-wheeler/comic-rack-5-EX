@@ -200,7 +200,13 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 				foreach (WebComicCatalog.Entry e in entries)
 				{
 					string file = Path.Combine(folder, e.FileName);
-					if (!File.Exists(file))
+					var comic = cYo.Projects.ComicRack.Downloader.Webcomics.Dosage.DosageCatalog.Find(e.Name);
+					if (comic != null)
+					{
+						// The same file the comic's downloads go into
+						file = WebcomicsView.Monitor.ArchiveForDosage(comic, file);
+					}
+					else if (!File.Exists(file))
 					{
 						XmlUtility.Store(file, e.ToWebComic());
 					}

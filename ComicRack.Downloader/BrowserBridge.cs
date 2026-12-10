@@ -387,6 +387,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 			string file = Path.Combine(bj.TempFolder, (index + 1).ToString("D4") + ext);
 			File.WriteAllBytes(file, data);
+			job.Options.RecordSource(file, request.Headers["X-Source-Url"]);
 			int received;
 			lock (bj)
 			{

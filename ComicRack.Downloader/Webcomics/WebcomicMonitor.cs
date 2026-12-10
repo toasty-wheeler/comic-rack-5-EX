@@ -60,6 +60,9 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 		// Sends new episodes to the Downloads tab (when a site module supports them)
 		public bool AutoDownload { get; set; }
 
+		// The web comic file (.cbw) its downloaded and read pages are saved in
+		public string ArchivePath { get; set; }
+
 		// Newest first
 		public List<WebcomicEntry> Entries { get; set; } = new List<WebcomicEntry>();
 
@@ -92,7 +95,7 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 	}
 
 	// Keeps the list of followed webcomics and checks them for new episodes in the background
-	public class WebcomicMonitor : IDisposable
+	public partial class WebcomicMonitor : IDisposable
 	{
 		private const int MaxEntries = 5000;
 
@@ -200,6 +203,14 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 				Save();
 			}
 			OnChanged();
+			try
+			{
+				EnsureArchive(webcomic, network: true);
+			}
+			catch (Exception)
+			{
+				// Made later (when its first episode is downloaded, or at the next start)
+			}
 			return webcomic;
 		}
 
@@ -240,6 +251,7 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 
 		private void CheckDue()
 		{
+			EnsureArchives();
 			List<Webcomic> due;
 			lock (Sync)
 			{
@@ -790,6 +802,8 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 		private class Store
 		{
 			public List<Webcomic> Webcomics { get; set; } = new List<Webcomic>();
+
+			public Dictionary<string, string> Archives { get; set; } = new Dictionary<string, string>();
 		}
 
 		private void Load()
@@ -800,6 +814,10 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 				{
 					Store store = JsonConvert.DeserializeObject<Store>(File.ReadAllText(storeFile));
 					webcomics.AddRange(store?.Webcomics?.Where(w => w != null) ?? Enumerable.Empty<Webcomic>());
+					foreach (KeyValuePair<string, string> a in store?.Archives ?? new Dictionary<string, string>())
+					{
+						archives[a.Key] = a.Value;
+					}
 				}
 			}
 			catch (Exception)
@@ -822,7 +840,7 @@ namespace cYo.Projects.ComicRack.Downloader.Webcomics
 			{
 				Directory.CreateDirectory(Path.GetDirectoryName(storeFile));
 				string temp = storeFile + ".tmp";
-				File.WriteAllText(temp, JsonConvert.SerializeObject(new Store { Webcomics = webcomics }, Formatting.Indented));
+				File.WriteAllText(temp, JsonConvert.SerializeObject(new Store { Webcomics = webcomics, Archives = archives }, Formatting.Indented));
 				if (File.Exists(storeFile))
 				{
 					File.Replace(temp, storeFile, null);

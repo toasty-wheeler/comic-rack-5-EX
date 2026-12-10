@@ -1,37 +1,38 @@
 // SPDX-License-Identifier: GPL-2.0-only
 package org.comicrack.android.ui
 
-import android.graphics.Bitmap
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,17 +47,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.comicrack.android.ComicRackApp
-import org.comicrack.android.Images
 import org.comicrack.sync.ComicArchive
 
 /**
@@ -86,55 +83,101 @@ fun ReaderScreen(bookFile: String, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     fun save() = scope.launch(Dispatchers.IO) { runCatching { app.library.save(book) } }
 
+    val source = remember(archive) { archive.asPageSource() }
+    var mode by remember { mutableStateOf(app.readingMode) }
     val start = info.currentPage.coerceIn(0, archive.pageCount - 1)
-    val pager = rememberPagerState(initialPage = start) { archive.pageCount }
-    var showControls by remember { mutableStateOf(false) }
+    var page by remember { mutableIntStateOf(start) }
+    var jump by remember { mutableStateOf(Jump(start, 0)) }
     var rating by remember { mutableFloatStateOf(info.rating) }
     var bookmarkVersion by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(bookFile) {
         info.markOpened()
         save()
-        snapshotFlow { pager.settledPage }.collect { page ->
-            info.setReadingPosition(page)
+        snapshotFlow { page }.drop(1).collect {
+            info.setReadingPosition(it)
             save()
         }
     }
 
+    ReaderContent(
+        source = source,
+        caption = info.caption,
+        rightToLeft = info.rightToLeft,
+        mode = mode,
+        onModeChange = {
+            mode = it
+            app.readingMode = it
+        },
+        page = page,
+        onPage = { page = it },
+        jump = jump,
+        onJump = {
+            page = it
+            jump = Jump(it, jump.serial + 1)
+        },
+        rating = rating,
+        onRating = {
+            rating = it
+            info.setRating(it)
+            save()
+        },
+        bookmarked = remember(page, bookmarkVersion) { info.pages.any { it.image == page && !it.bookmark.isNullOrEmpty() } },
+        onBookmark = { on ->
+            info.setBookmark(page, if (on) "Page ${page + 1}" else null)
+            bookmarkVersion++
+            save()
+        },
+        onClose = onClose,
+    )
+}
+
+/** The reader without the book file around it, so it can be shown with any pages. */
+@Composable
+fun ReaderContent(
+    source: PageSource,
+    caption: String,
+    rightToLeft: Boolean,
+    mode: ReadingMode,
+    onModeChange: (ReadingMode) -> Unit,
+    page: Int,
+    onPage: (Int) -> Unit,
+    jump: Jump,
+    onJump: (Int) -> Unit,
+    rating: Float,
+    onRating: (Float) -> Unit,
+    bookmarked: Boolean,
+    onBookmark: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    showControlsAtStart: Boolean = false,
+    showModesAtStart: Boolean = false,
+) {
+    var showControls by remember { mutableStateOf(showControlsAtStart) }
+    var showModes by remember { mutableStateOf(showModesAtStart) }
+    val sizes = remember(source) { PageSizes() }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val twoPages = mode.layout == PageLayout.Double || (mode.layout == PageLayout.DoubleLandscape && landscape)
+    // two pages need to know which pages are wide, and infinite scroll how tall each page is
+    LaunchedEffect(source, twoPages, mode.layout) {
+        if (twoPages || mode.layout == PageLayout.Scroll) sizes.scan(source)
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(
-            state = pager,
-            reverseLayout = info.rightToLeft,
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize(),
-        ) { index ->
-            PageView(archive, index) { tapX, width ->
-                // tap the outer thirds to turn pages, the middle to show the controls
-                val third = width / 3
-                val forward = if (info.rightToLeft) tapX < third else tapX > width - third
-                val back = if (info.rightToLeft) tapX > width - third else tapX < third
-                when {
-                    forward && pager.currentPage < archive.pageCount - 1 -> scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-                    back && pager.currentPage > 0 -> scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
-                    !forward && !back -> showControls = !showControls
-                }
-            }
+        if (mode.layout == PageLayout.Scroll) {
+            ScrollReader(source, mode.fit, rightToLeft, sizes, page, jump, onPage, { showControls = !showControls })
+        } else {
+            PagedReader(source, mode, twoPages, rightToLeft, sizes, page, jump, onPage, { showControls = !showControls })
         }
 
         AnimatedVisibility(visible = showControls, modifier = Modifier.align(Alignment.TopCenter)) {
-            val page = pager.currentPage
-            val bookmarked = remember(page, bookmarkVersion) { info.pages.any { it.image == page && !it.bookmark.isNullOrEmpty() } }
             Row(
                 Modifier.fillMaxWidth().background(Color(0xCC000000)).statusBarsPadding().padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
-                Text(info.caption, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
-                IconButton(onClick = {
-                    info.setBookmark(page, if (bookmarked) null else "Page ${page + 1}")
-                    bookmarkVersion++
-                    save()
-                }) {
+                Text(caption, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
+                IconButton(onClick = { showModes = true }) { Icon(Icons.Filled.AutoStories, "Reading mode", tint = Color.White) }
+                IconButton(onClick = { onBookmark(!bookmarked) }) {
                     Icon(if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Bookmark", tint = Color.White)
                 }
             }
@@ -144,89 +187,63 @@ fun ReaderScreen(bookFile: String, onClose: () -> Unit) {
             Column(Modifier.fillMaxWidth().background(Color(0xCC000000)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
                     for (star in 1..5) {
-                        IconButton(onClick = {
-                            rating = if (rating == star.toFloat()) 0f else star.toFloat()
-                            info.setRating(rating)
-                            save()
-                        }) {
+                        IconButton(onClick = { onRating(if (rating == star.toFloat()) 0f else star.toFloat()) }) {
                             Icon(if (rating >= star) Icons.Filled.Star else Icons.Filled.StarBorder, "$star stars", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
-                Text("${pager.currentPage + 1} / ${archive.pageCount}", color = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally))
-                if (archive.pageCount > 1) {
+                Text("${page + 1} / ${source.pageCount}", color = Color.White, modifier = Modifier.align(Alignment.CenterHorizontally))
+                if (source.pageCount > 1) {
                     Slider(
-                        value = pager.currentPage.toFloat(),
-                        onValueChange = { scope.launch { pager.scrollToPage(it.toInt()) } },
-                        valueRange = 0f..(archive.pageCount - 1).toFloat(),
-                        modifier = Modifier.graphicsLayer { if (info.rightToLeft) scaleX = -1f },
+                        value = page.toFloat(),
+                        onValueChange = { onJump(it.toInt()) },
+                        valueRange = 0f..(source.pageCount - 1).toFloat(),
+                        modifier = Modifier.graphicsLayer { if (rightToLeft) scaleX = -1f },
                     )
                 }
+            }
+        }
+
+        if (showModes) {
+            ReadingModeSheet(mode, onModeChange) { showModes = false }
+        }
+    }
+}
+
+/** Page layout, fit and page turn, like ComicRack's View menu. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ReadingModeSheet(mode: ReadingMode, onChange: (ReadingMode) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            ModeSection("Page layout", PageLayout.entries, mode.layout, { it.label }) { onChange(mode.copy(layout = it)) }
+            ModeSection("Fit", PageFit.entries, mode.fit, { it.label }) { onChange(mode.copy(fit = it)) }
+            ModeSection("Page turn", PageTurn.entries, mode.turn, { it.label }, enabled = mode.layout != PageLayout.Scroll) {
+                onChange(mode.copy(turn = it))
+            }
+            if (mode.layout == PageLayout.Scroll) {
+                Text(
+                    "Infinite scroll has no page turns.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PageView(archive: ComicArchive, index: Int, onTap: (Float, Float) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val density = LocalDensity.current
-        val widthPx = with(density) { maxWidth.toPx() }
-        val heightPx = with(density) { maxHeight.toPx() }
-        var bitmap by remember(index) { mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(index) {
-            bitmap = withContext(Dispatchers.IO) {
-                runCatching {
-                    // zoomed pages stay sharp up to twice the screen size
-                    Images.decode(synchronized(archive) { archive.readPage(index) }, (widthPx * 2).toInt(), (heightPx * 2).toInt())
-                }.getOrNull()
-            }
-        }
-        var scale by remember(index) { mutableFloatStateOf(1f) }
-        var offsetX by remember(index) { mutableFloatStateOf(0f) }
-        var offsetY by remember(index) { mutableFloatStateOf(0f) }
-        val transform = rememberTransformableState { zoom, pan, _ ->
-            scale = (scale * zoom).coerceIn(1f, 5f)
-            if (scale == 1f) {
-                offsetX = 0f
-                offsetY = 0f
-            } else {
-                val maxX = widthPx * (scale - 1) / 2
-                val maxY = heightPx * (scale - 1) / 2
-                offsetX = (offsetX + pan.x).coerceIn(-maxX, maxX)
-                offsetY = (offsetY + pan.y).coerceIn(-maxY, maxY)
-            }
-        }
-        val image = bitmap
-        if (image == null) {
-            CircularProgressIndicator()
-        } else {
-            Image(
-                bitmap = image.asImageBitmap(),
-                contentDescription = "Page ${index + 1}",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(index) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                if (scale > 1f) {
-                                    scale = 1f; offsetX = 0f; offsetY = 0f
-                                } else {
-                                    scale = 2.5f
-                                }
-                            },
-                            onTap = { onTap(it.x, size.width.toFloat()) },
-                        )
-                    }
-                    // only take over drags while zoomed in, so swiping still turns pages
-                    .transformable(transform, canPan = { scale > 1f })
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offsetX
-                        translationY = offsetY
-                    },
+private fun <T> ModeSection(title: String, values: List<T>, selected: T, label: (T) -> String, enabled: Boolean = true, pick: (T) -> Unit) {
+    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (value in values) {
+            FilterChip(
+                selected = value == selected,
+                onClick = { pick(value) },
+                label = { Text(label(value)) },
+                enabled = enabled,
             )
         }
     }

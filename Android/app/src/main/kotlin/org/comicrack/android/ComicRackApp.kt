@@ -9,6 +9,7 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.comicrack.android.ui.ReadingMode
 import org.comicrack.sync.Book
 import org.comicrack.sync.DeviceIdentity
 import org.comicrack.sync.Library
@@ -71,6 +72,11 @@ class ComicRackApp : Application() {
     var startServerOnLaunch: Boolean
         get() = prefs.getBoolean("autostart", true)
         set(value) = prefs.edit().putBoolean("autostart", value).apply()
+
+    /** The reader's page layout, fit and page turn, the same for every book. */
+    var readingMode: ReadingMode
+        get() = ReadingMode.load(prefs)
+        set(value) = value.save(prefs)
 
     private fun defaultName(): String =
         Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL

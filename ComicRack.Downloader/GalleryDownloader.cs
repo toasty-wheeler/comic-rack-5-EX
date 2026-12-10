@@ -644,6 +644,7 @@ namespace cYo.Projects.ComicRack.Downloader
 						}
 						string file = Path.Combine(folder, (request.Index + 1).ToString("D4") + ext);
 						File.WriteAllBytes(file, data);
+						job.Options.RecordSource(file, url);
 						return file;
 					}
 					catch (OperationCanceledException)

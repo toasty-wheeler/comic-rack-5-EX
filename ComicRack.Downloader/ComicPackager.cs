@@ -120,6 +120,11 @@ namespace cYo.Projects.ComicRack.Downloader
 			{
 				images = ConvertToWebp(images, options.WebPQuality, Math.Max(1, options.ParallelImages), log);
 			}
+			if (!string.IsNullOrEmpty(options.WebComicArchive))
+			{
+				// A webcomic's episode: its pages go into the comic's own .cbw
+				return WebComicArchiver.AddImages(options.WebComicArchive, images, info, chapter, options, log);
+			}
 			ComicInfo comicInfo = CreateComicInfo(info, chapter, images.Count);
 			string baseName = TargetBaseName(info, chapter, options);
 			Directory.CreateDirectory(Path.GetDirectoryName(baseName));

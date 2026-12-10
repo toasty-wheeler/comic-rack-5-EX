@@ -22,6 +22,9 @@ namespace cYo.Projects.ComicRack.Engine.IO.Provider.Readers
 	{
 		private readonly List<WebComic.WebComicImage> images = new List<WebComic.WebComicImage>();
 
+		// Per page: the archive entry it is stored in, or null when it is read from the site
+		private readonly List<string> storedEntries = new List<string>();
+
 		public override bool IsSlow => true;
 
 		public override ImageProviderCapabilities Capabilities => ImageProviderCapabilities.FastFormatCheck;
@@ -69,19 +72,131 @@ namespace cYo.Projects.ComicRack.Engine.IO.Provider.Readers
 			webComic.Variables.Add(new ValuePair<string, string>("ComicFileName", Path.GetFileName(base.Source)));
 			webComic.Variables.Add(new ValuePair<string, string>("ComicFilePath", "file://" + Path.GetDirectoryName(base.Source)));
 			images.Clear();
-			foreach (WebComic.WebComicImage parsedImage in webComic.GetParsedImages(RefreshMode))
+			storedEntries.Clear();
+			// Pages saved in the archive, merged with the recipe's pages in the recipe's order: a
+			// stored page is shown where the site lists it, pages only in the archive (the site
+			// dropped them, or they came from a download) where they were stored
+			List<WebComicArchive.StoredPage> stored = SafePages(base.Source);
+			Dictionary<string, int> storedAt = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			for (int i = 0; i < stored.Count; i++)
 			{
-				images.Add(parsedImage);
-				if (!FireIndexReady(new ProviderImageInfo(images.Count - 1, parsedImage.Name, 0L)))
+				if (stored[i].Source != null && !storedAt.ContainsKey(stored[i].Source))
 				{
-					break;
+					storedAt[stored[i].Source] = i;
 				}
+			}
+			int next = 0;
+			bool[] shown = new bool[stored.Count];
+			bool AddStoredUpTo(int end)
+			{
+				for (; next < end; next++)
+				{
+					if (!shown[next])
+					{
+						shown[next] = true;
+						if (!AddPage(null, stored[next]))
+						{
+							return false;
+						}
+					}
+				}
+				return true;
+			}
+			try
+			{
+				if (webComic.ImagesSpecified)
+				{
+					foreach (WebComic.WebComicImage parsedImage in webComic.GetParsedImages(RefreshMode))
+					{
+						if (storedAt.TryGetValue(SourceOf(parsedImage), out int at))
+						{
+							if (shown[at])
+							{
+								continue;
+							}
+							if (!AddStoredUpTo(at) || !AddStoredUpTo(at + 1))
+							{
+								return;
+							}
+						}
+						else if (!AddPage(parsedImage, null))
+						{
+							return;
+						}
+					}
+				}
+			}
+			catch (Exception)
+			{
+				// The site can't be read (offline, changed): the stored pages are still shown
+			}
+			AddStoredUpTo(stored.Count);
+		}
+
+		private bool AddPage(WebComic.WebComicImage live, WebComicArchive.StoredPage stored)
+		{
+			images.Add(live);
+			storedEntries.Add(stored?.Entry);
+			string name = stored != null ? Path.GetFileName(stored.Entry) : live.Name;
+			return FireIndexReady(new ProviderImageInfo(images.Count - 1, name, 0L));
+		}
+
+		// The key a page is stored under: its image URL (all of them for a composed page)
+		private static string SourceOf(WebComic.WebComicImage image)
+		{
+			return string.Join(" ", image.Urls.Select(u => u.Url));
+		}
+
+		private static List<WebComicArchive.StoredPage> SafePages(string file)
+		{
+			try
+			{
+				return WebComicArchive.Pages(file);
+			}
+			catch (Exception)
+			{
+				return new List<WebComicArchive.StoredPage>();
+			}
+		}
+
+		// A page read from the site is kept in the archive, so the comic stays readable when the
+		// site changes or goes away
+		private void StorePage(WebComic.WebComicImage image, byte[] data)
+		{
+			if (data == null || data.Length == 0)
+			{
+				return;
+			}
+			try
+			{
+				WebComicArchive.AddPages(base.Source, new[] { new WebComicArchive.NewPage { Source = SourceOf(image), Data = data } });
+			}
+			catch (Exception)
+			{
 			}
 		}
 
 		protected override byte[] OnRetrieveSourceByteImage(int index)
 		{
+			if (storedEntries[index] != null)
+			{
+				try
+				{
+					return WebComicArchive.ReadPage(base.Source, storedEntries[index]);
+				}
+				catch (Exception)
+				{
+					return null;
+				}
+			}
 			WebComic.WebComicImage webComicImage = images[index];
+			byte[] page = RetrieveLivePage(webComicImage);
+			StorePage(webComicImage, page);
+			return page;
+		}
+
+		private byte[] RetrieveLivePage(WebComic.WebComicImage webComicImage)
+		{
 			if (webComicImage.Compositing.IsEmpty)
 			{
 				return RetrieveSourceByteImage(webComicImage.Urls[0].Url, RefreshMode);
@@ -205,10 +320,7 @@ namespace cYo.Projects.ComicRack.Engine.IO.Provider.Readers
 			{
 				WebComic webComic = Load(base.Source);
 				webComic.Info = comicInfo.GetInfo(); // For now just force to be ComicInfo, it would create an error when it's a ComicBook
-				using (FileStream s = File.Create(base.Source))
-				{
-					XmlUtility.Store(s, webComic, compressed: false);
-				}
+				WebComicArchive.SaveRecipe(base.Source, webComic);
 				return true;
 			}
 			catch (Exception)
@@ -259,7 +371,7 @@ namespace cYo.Projects.ComicRack.Engine.IO.Provider.Readers
 		{
 			try
 			{
-				return XmlUtility.Load<WebComic>(file);
+				return WebComicArchive.LoadRecipe(file);
 			}
 			catch (Exception)
 			{

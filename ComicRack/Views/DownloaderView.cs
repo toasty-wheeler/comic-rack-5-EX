@@ -26,10 +26,6 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly Button btDownload = new Button();
 
-		private readonly Button btWebComic = new Button();
-
-		private readonly Button btBrowseWebComics = new Button();
-
 		private readonly ComboBox cbFormat = new ComboBox();
 
 		private readonly TextBox txtFolder = new TextBox();
@@ -118,6 +114,15 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private static BrowserBridge browserBridge;
 
+		// queue.manga, database.db, backup.manga and backups\
+		public static string StoreFolder => Path.Combine(Program.Paths.ApplicationDataPath, "Downloader");
+
+		// Saves the download list when ComicRack closes (without starting the downloader)
+		public static void SaveDownloads()
+		{
+			manager?.SaveNow();
+		}
+
 		public static DownloadManager Manager
 		{
 			get
@@ -126,10 +131,12 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				{
 					MangaDownloaderTool.ToolFolder = ToolFolder;
 					ComicsDownloaderTool.ToolFolder = ComicsToolFolder;
+					// The list and history are kept like HDoujin Downloader keeps them (queue.manga, database.db, backups)
+					DownloaderStore store = new DownloaderStore(StoreFolder);
 					manager = new DownloadManager(() => new ModuleCatalog(UserModulesFolder, BundledModulesFolder))
 					{
 						// Stops the same gallery or chapter from being downloaded twice
-						History = new DownloadHistory(Path.Combine(Program.Paths.ApplicationDataPath, "DownloadHistory.json"))
+						History = new DownloadHistory(store, Path.Combine(Program.Paths.ApplicationDataPath, "DownloadHistory.json"))
 						{
 							LibraryBooks = () => Program.Database?.Books.ToArray()
 								.Where(b => b.IsLinked && !string.IsNullOrWhiteSpace(b.Web))
@@ -139,6 +146,10 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 					};
 					// Handled here rather than by the view, which may never be opened (browser downloads)
 					manager.JobCompleted += Manager_JobCompleted;
+					// A webcomic's episodes go into its web comic file (.cbw), whichever downloader fetches them
+					manager.ArchiveFor = url => WebcomicsView.Monitor.ArchiveFor(url);
+					// The list is kept between runs
+					manager.UseStore(store, Path.Combine(Program.Paths.ApplicationDataPath, "Downloads.json"));
 				}
 				return manager;
 			}
@@ -201,15 +212,13 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				ColumnCount = 7,
+				ColumnCount = 5,
 				RowCount = 3,
 				Padding = new Padding(0, 0, 0, 6)
 			};
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
-			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
@@ -234,20 +243,6 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			btDownload.AutoSize = true;
 			btDownload.Click += (s, e) => StartDownload(txtUrl.Text);
 			top.Controls.Add(btDownload, 4, 0);
-			// Web comics are read from the site page by page, and new pages arrive with Update Web Comics
-			btWebComic.Text = "Add Web Comic…";
-			btWebComic.AutoSize = true;
-			btWebComic.Click += (s, e) => AddWebComic(txtUrl.Text.Trim());
-			top.Controls.Add(btWebComic, 5, 0);
-			// About 1,800 web comics ready to add, from dosage's list
-			btBrowseWebComics.Text = "Browse Web Comics…";
-			btBrowseWebComics.AutoSize = true;
-			btBrowseWebComics.Click += (s, e) =>
-			{
-				SaveSettings();
-				WebComicBrowserDialog.Show(FindForm());
-			};
-			top.Controls.Add(btBrowseWebComics, 6, 0);
 
 			top.Controls.Add(MakeLabel("Save as:"), 0, 1);
 			cbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -331,7 +326,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			lnkKapowarr.LinkClicked += (s, e) => ShowKapowarr();
 			options.Controls.Add(lnkKapowarr);
 			top.Controls.Add(options, 0, 2);
-			top.SetColumnSpan(options, 7);
+			top.SetColumnSpan(options, 5);
 
 			lvJobs.Dock = DockStyle.Fill;
 			lvJobs.View = View.Details;
@@ -392,6 +387,19 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			});
 			jobMenu.Items.Add(new ToolStripSeparator());
 			jobMenu.Items.Add("Clear Finished", null, (s, e) => Manager.ClearFinished());
+			jobMenu.Items.Add(new ToolStripSeparator());
+			jobMenu.Items.Add("Import from HDoujin Downloader…", null, (s, e) => ImportHDoujin());
+			jobMenu.Items.Add("Open Download List Folder", null, (s, e) =>
+			{
+				try
+				{
+					Directory.CreateDirectory(StoreFolder);
+					Process.Start(StoreFolder);
+				}
+				catch (Exception)
+				{
+				}
+			});
 
 			txtLog.Dock = DockStyle.Fill;
 			txtLog.Multiline = true;
@@ -704,6 +712,41 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		#region Job list
 
+		// HDoujin Downloader's download list and history, read from its folder (which isn't changed)
+		private void ImportHDoujin()
+		{
+			string folder;
+			using (FolderBrowserDialog dlg = new FolderBrowserDialog { Description = "Choose the HDoujin Downloader folder (the one with queue.manga and database.db)", ShowNewFolderButton = false })
+			{
+				if (dlg.ShowDialog(this) != DialogResult.OK)
+				{
+					return;
+				}
+				folder = dlg.SelectedPath;
+			}
+			if (!File.Exists(Path.Combine(folder, "queue.manga")) && !File.Exists(Path.Combine(folder, "database.db")))
+			{
+				MessageBox.Show(this, "That folder has no HDoujin Downloader download list (queue.manga) or history (database.db).", "Import", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				return;
+			}
+			Cursor = Cursors.WaitCursor;
+			Task.Run(() => Manager.ImportHDoujin(folder)).ContinueWith(t => BeginInvokeSafe(() =>
+			{
+				Cursor = Cursors.Default;
+				if (t.IsFaulted)
+				{
+					MessageBox.Show(this, "The import failed: " + t.Exception.GetBaseException().Message, "Import", MessageBoxButtons.OK, MessageBoxIcon.Error);
+					return;
+				}
+				DownloadManager.ImportSummary r = t.Result;
+				string text = $"Added {r.Downloads} downloads to the list"
+					+ (r.AlreadyListed > 0 ? $" ({r.AlreadyListed} were already in it)" : string.Empty)
+					+ $".\n{r.History} downloads were added to the history, so they won't be downloaded again."
+					+ (r.HistoryWithoutFile > 0 ? $"\n{r.HistoryWithoutFile} history entries were left out because their files are gone." : string.Empty);
+				MessageBox.Show(this, text, "Import", MessageBoxButtons.OK, MessageBoxIcon.Information);
+			}));
+		}
+
 		private void Manager_JobAdded(object sender, DownloadJob job)
 		{
 			BeginInvokeSafe(() => AddItem(job));
@@ -742,9 +785,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 					{
 						return;
 					}
-					if (Program.Settings.DownloaderAddToLibrary)
+					foreach (string file in files)
 					{
-						foreach (string file in files)
+						if (WebComicArchives.IsWebComic(file))
+						{
+							// Updated in the library (or added) so its new pages show
+							WebComicArchives.AddToLibrary(file);
+						}
+						else if (Program.Settings.DownloaderAddToLibrary)
 						{
 							Program.Scanner.ScanFileOrFolder(file, all: true, removeMissing: false);
 						}

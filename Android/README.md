@@ -15,6 +15,17 @@ Community Edition and comic-rack-5-EX) syncs with it without any change on the P
 - **Reader.** Swipe or tap the edges to turn pages, pinch or double-tap to zoom, and tap the middle
   for the page slider, rating and bookmark. Manga marked right-to-left in ComicRack read
   right-to-left.
+- **Reading modes**, like ComicRack's on the desktop, from the book button at the top of the reader.
+  They're kept for every book:
+  - Page layout: **Single page**, **Two pages** (the cover alone, then pairs; a double-page spread
+    is always alone), **Two pages in landscape** (single in portrait), or **Infinite scroll** (every
+    page one under the other, like a webtoon).
+  - Fit: **Fit to window**, **Fit width**, **Fit height** or **Original size**. A page larger than the
+    screen scrolls, and tapping forwards scrolls on through it before turning the page, so fit
+    width reads top to bottom.
+  - Page turn: **Slide**, **None** (the page changes without moving), or **Page curl**: the page
+    folds over from the corner nearest your finger and follows it, showing the next page under it.
+    Right-to-left books curl from the left.
 
 ## Syncing
 
@@ -44,6 +55,8 @@ The project has two modules:
   Plain Kotlin with no Android dependencies, so it builds and tests anywhere:
   `./gradlew :sync-core:test`.
 - `app`: the Android app (Jetpack Compose). Needs the Android SDK: `./gradlew :app:assembleDebug`.
+  `./gradlew :app:testDebugUnitTest` tests the page layouts and the page curl, and draws the reader
+  with Robolectric (no device or emulator) into `app/build/screenshots`.
 
 Run these from the `Android` folder. GitHub Actions (`.github/workflows/android.yml`) builds both
 whenever something in `Android/` changes and keeps the APKs as a build artifact; tagging a commit

@@ -6,7 +6,7 @@ using System.Threading;
 namespace cYo.Projects.ComicRack.Downloader
 {
 	// Queue of gallery downloads processed by a few background workers
-	public class DownloadManager : IDisposable
+	public partial class DownloadManager : IDisposable
 	{
 		private readonly object sync = new object();
 
@@ -38,6 +38,25 @@ namespace cYo.Projects.ComicRack.Downloader
 		public event EventHandler<DownloadJob> JobRemoved;
 
 		public event EventHandler<DownloadJob> JobCompleted;
+
+		// The web comic (.cbw) a link's pages belong in, or null when the link isn't a webcomic's
+		public Func<string, string> ArchiveFor { get; set; }
+
+		private DownloadOptions WithArchive(string url, DownloadOptions options)
+		{
+			DownloadOptions o = options.Clone();
+			if (string.IsNullOrEmpty(o.WebComicArchive))
+			{
+				try
+				{
+					o.WebComicArchive = ArchiveFor?.Invoke(url);
+				}
+				catch (Exception)
+				{
+				}
+			}
+			return o;
+		}
 
 		public DownloadManager(Func<ModuleCatalog> catalogFactory, int maxConcurrentJobs = 2)
 		{
@@ -106,7 +125,7 @@ namespace cYo.Projects.ComicRack.Downloader
 					throw new DuplicateDownloadException(duplicate);
 				}
 			}
-			DownloadJob job = new DownloadJob(url, options.Clone()) { Force = force };
+			DownloadJob job = new DownloadJob(url, WithArchive(url, options)) { Force = force };
 			job.Changed += Job_Changed;
 			lock (sync)
 			{
@@ -114,6 +133,7 @@ namespace cYo.Projects.ComicRack.Downloader
 				EnsureWorkers();
 			}
 			JobAdded?.Invoke(this, job);
+			ScheduleSave();
 			workAvailable.Set();
 			return job;
 		}
@@ -122,7 +142,7 @@ namespace cYo.Projects.ComicRack.Downloader
 		// it is listed like any other job but never picked up by the workers while running
 		public DownloadJob AddExternal(string url, DownloadOptions options, bool force = false)
 		{
-			DownloadJob job = new DownloadJob(url, options.Clone()) { Force = force };
+			DownloadJob job = new DownloadJob(url, WithArchive(url, options)) { Force = force, IsExternal = true };
 			job.Changed += Job_Changed;
 			job.Status = DownloadStatus.Running;
 			lock (sync)
@@ -130,6 +150,7 @@ namespace cYo.Projects.ComicRack.Downloader
 				jobs.Add(job);
 			}
 			JobAdded?.Invoke(this, job);
+			ScheduleSave();
 			return job;
 		}
 
@@ -146,6 +167,8 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		public void CompleteExternal(DownloadJob job)
 		{
+			RecordHistory(job);
+			ScheduleSave();
 			JobCompleted?.Invoke(this, job);
 		}
 
@@ -169,6 +192,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 			job.Changed -= Job_Changed;
 			JobRemoved?.Invoke(this, job);
+			ScheduleSave();
 		}
 
 		public void ClearFinished()
@@ -182,6 +206,7 @@ namespace cYo.Projects.ComicRack.Downloader
 		private void Job_Changed(object sender, EventArgs e)
 		{
 			JobChanged?.Invoke(this, (DownloadJob)sender);
+			ScheduleSave();
 		}
 
 		private void EnsureWorkers()
@@ -242,6 +267,8 @@ namespace cYo.Projects.ComicRack.Downloader
 					SelectChapters = SelectChapters
 				};
 				downloader.Run();
+				RecordHistory(job);
+				ScheduleSave();
 				JobCompleted?.Invoke(this, job);
 				// Wake another worker in case several jobs are waiting
 				workAvailable.Set();
@@ -250,6 +277,7 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		public void Dispose()
 		{
+			SaveNow();
 			disposed = true;
 			foreach (DownloadJob job in Jobs)
 			{
