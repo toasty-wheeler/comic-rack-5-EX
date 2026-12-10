@@ -1,7 +1,8 @@
 // ComicRack Downloader: sends the comic on the current page to ComicRack Community Edition.
 //
-// The toolbar icon is green when ComicRack has a site module for the page, gray otherwise and
-// shows a red "!" when ComicRack isn't running. Clicking it:
+// The toolbar icon is ComicRack's, with a green dot when ComicRack has a site module for the page,
+// gray otherwise, a green "✓" when the comic was downloaded before and a red "!" when ComicRack
+// isn't running. Clicking it:
 //   1. reads the page (HTML, metadata tags, the large images shown) in the tab
 //   2. ComicRack's site module turns that into metadata and the list of page images
 //   3. the browser downloads the images and passes them to ComicRack, which lists the job under
@@ -19,56 +20,55 @@ const COLORS = {
   error: "#c94040"
 };
 
-const supportCache = new Map();   // host -> { supported, site, time }
 const activeTabs = new Set();     // tabs with a download in progress
+const askedAgain = new Map();     // tab id -> { url, time }: a click within 15 s downloads a second copy
+const AGAIN_MS = 15000;
 
 // ---------------------------------------------------------------------------------------------
-// Icon
+// Icon: ComicRack's own, gray when there is no site module, with a dot for the state
 
-function drawIcon(size, color) {
+const baseImages = {};
+
+async function loadBase(name, size) {
+  const key = name + size;
+  if (!baseImages[key]) {
+    const blob = await (await fetch(chrome.runtime.getURL(`icons/${name}${size}.png`))).blob();
+    baseImages[key] = await createImageBitmap(blob);
+  }
+  return baseImages[key];
+}
+
+async function drawIcon(size, state) {
   const canvas = new OffscreenCanvas(size, size);
   const g = canvas.getContext("2d");
-  const r = size * 0.22;
-  g.fillStyle = color;
-  g.beginPath();
-  g.moveTo(r, 0);
-  g.arcTo(size, 0, size, size, r);
-  g.arcTo(size, size, 0, size, r);
-  g.arcTo(0, size, 0, 0, r);
-  g.arcTo(0, 0, size, 0, r);
-  g.fill();
-  // Open book
-  const m = size * 0.18, top = size * 0.26, bottom = size * 0.78, mid = size / 2;
-  g.fillStyle = "#ffffff";
-  g.beginPath();
-  g.moveTo(m, top);
-  g.lineTo(mid - size * 0.03, top + size * 0.06);
-  g.lineTo(mid - size * 0.03, bottom);
-  g.lineTo(m, bottom - size * 0.06);
-  g.closePath();
-  g.fill();
-  g.beginPath();
-  g.moveTo(size - m, top);
-  g.lineTo(mid + size * 0.03, top + size * 0.06);
-  g.lineTo(mid + size * 0.03, bottom);
-  g.lineTo(size - m, bottom - size * 0.06);
-  g.closePath();
-  g.fill();
+  const gray = state === "idle" || state === "error";
+  g.drawImage(await loadBase(gray ? "idle" : "app", size), 0, 0, size, size);
+  if (state === "ready" || state === "busy") {
+    const r = size * 0.2, x = size - r - 0.5, y = size - r - 0.5;
+    g.beginPath();
+    g.arc(x, y, r + Math.max(1, size / 16), 0, Math.PI * 2);
+    g.fillStyle = "#ffffff";
+    g.fill();
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fillStyle = COLORS[state];
+    g.fill();
+  }
   return g.getImageData(0, 0, size, size);
 }
 
 const iconCache = {};
 
-function iconFor(state) {
+async function iconFor(state) {
   if (!iconCache[state]) {
-    iconCache[state] = { 16: drawIcon(16, COLORS[state]), 32: drawIcon(32, COLORS[state]) };
+    iconCache[state] = { 16: await drawIcon(16, state), 32: await drawIcon(32, state) };
   }
   return iconCache[state];
 }
 
 async function setState(tabId, state, title, badge = "", badgeColor = COLORS.busy) {
   try {
-    await chrome.action.setIcon({ tabId, imageData: iconFor(state) });
+    await chrome.action.setIcon({ tabId, imageData: await iconFor(state) });
     await chrome.action.setTitle({ tabId, title });
     await chrome.action.setBadgeText({ tabId, text: badge });
     if (badge) {
@@ -121,20 +121,18 @@ async function updateTab(tabId, url) {
     await setState(tabId, "idle", "ComicRack Downloader: not a web page");
     return;
   }
-  const host = new URL(url).host;
-  let result = supportCache.get(host);
-  if (!result || Date.now() - result.time > 5 * 60 * 1000) {
-    try {
-      const check = await api("check?url=" + encodeURIComponent(url));
-      result = { supported: !!check.supported, site: check.site, time: Date.now() };
-      supportCache.set(host, result);
-    } catch (e) {
-      supportCache.delete(host);
-      await setState(tabId, "idle", "ComicRack isn't running. Start ComicRack to download comics.", "!", COLORS.error);
-      return;
-    }
+  // Asked for every page: whether this comic was downloaded before is per page, not per site
+  let result;
+  try {
+    const check = await api("check?url=" + encodeURIComponent(url));
+    result = { supported: !!check.supported, site: check.site, downloaded: check.downloaded || null };
+  } catch (e) {
+    await setState(tabId, "error", "ComicRack isn't running. Start ComicRack to download comics.", "!", COLORS.error);
+    return;
   }
-  if (result.supported) {
+  if (result.downloaded) {
+    await setState(tabId, "ready", result.downloaded + "\n\nClick to download it again.", "✓", COLORS.ready);
+  } else if (result.supported) {
     await setState(tabId, "ready", `Download this comic with ComicRack (${result.site})`);
   } else {
     await setState(tabId, "idle", "No ComicRack site module for this page. Click to save the images shown on it anyway.");
@@ -295,23 +293,65 @@ async function fetchImage(url) {
   throw lastError;
 }
 
-async function download(tab) {
+// A comic downloaded before is only downloaded again when the user confirms: by clicking the icon
+// again within a few seconds or with the notification's button
+function alreadyDownloaded(tab, message) {
+  askedAgain.set(tab.id, { url: tab.url, time: Date.now() });
+  setState(tab.id, "ready", message + "\n\nClick again to download a second copy.", "✓", COLORS.ready);
+  chrome.notifications.create("again:" + tab.id, {
+    type: "basic",
+    iconUrl: "icons/icon128.png",
+    title: "Already downloaded",
+    message: message.replace(/\n/g, " ") + " Click the icon again to download a second copy.",
+    buttons: [{ title: "Download again" }]
+  });
+}
+
+chrome.notifications.onButtonClicked.addListener(async (id) => {
+  if (!id.startsWith("again:")) {
+    return;
+  }
+  chrome.notifications.clear(id);
+  try {
+    download(await chrome.tabs.get(Number(id.slice(6))), true);
+  } catch (e) {
+    // tab closed
+  }
+});
+
+async function download(tab, force = false) {
   if (activeTabs.has(tab.id)) {
     return;
+  }
+  const asked = askedAgain.get(tab.id);
+  askedAgain.delete(tab.id);
+  if (asked && asked.url === tab.url && Date.now() - asked.time < AGAIN_MS) {
+    force = true;
   }
   activeTabs.add(tab.id);
   let jobId = null;
   try {
     await setState(tab.id, "busy", "Reading the page…", "…");
+    let check;
     try {
-      await api("status");
+      check = await api("check?url=" + encodeURIComponent(tab.url || ""));
     } catch (e) {
       throw new Error("ComicRack isn't running. Start ComicRack and try again.");
     }
+    if (check.downloaded && !force) {
+      alreadyDownloaded(tab, check.downloaded);
+      return;
+    }
 
     const [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collectPage });
+    page.force = force;
     await setState(tab.id, "busy", "ComicRack is reading the comic's details…", "…");
     const prepared = await postJson("prepare", page);
+    if (prepared.mode === "duplicate") {
+      // Same title saved before under another address
+      alreadyDownloaded(tab, prepared.message);
+      return;
+    }
     jobId = prepared.jobId;
 
     if (prepared.mode === "queued") {
@@ -403,4 +443,4 @@ function notify(title, message) {
   });
 }
 
-chrome.action.onClicked.addListener(download);
+chrome.action.onClicked.addListener((tab) => download(tab));

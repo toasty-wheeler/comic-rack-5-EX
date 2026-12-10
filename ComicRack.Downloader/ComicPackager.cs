@@ -78,17 +78,9 @@ namespace cYo.Projects.ComicRack.Downloader
 			{ OutputFormat.Folder, string.Empty }
 		};
 
-		public static string Pack(IList<string> images, GalleryInfo info, ChapterEntry chapter, DownloadOptions options, Action<string> log = null)
+		// Folder and file name (without extension) a gallery or chapter is saved as
+		private static string TargetBaseName(GalleryInfo info, ChapterEntry chapter, DownloadOptions options)
 		{
-			if (images.Count == 0)
-			{
-				throw new InvalidOperationException("No images were downloaded");
-			}
-			if (options.WebPQuality > 0 && options.Format != OutputFormat.Pdf)
-			{
-				images = ConvertToWebp(images, options.WebPQuality, Math.Max(1, options.ParallelImages), log);
-			}
-			ComicInfo comicInfo = CreateComicInfo(info, chapter, images.Count);
 			string title = SafeFileName(FirstNonEmpty(info["Title"], UrlUtility.Host(info.Url), "Download"));
 			string folder = string.IsNullOrWhiteSpace(options.OutputFolder) ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) : options.OutputFolder;
 			string name = title;
@@ -108,8 +100,30 @@ namespace cYo.Projects.ComicRack.Downloader
 					name = SafeFileName(series + " - " + title);
 				}
 			}
-			Directory.CreateDirectory(folder);
-			string target = UniquePath(Path.Combine(folder, name), extensions[options.Format]);
+			return Path.Combine(folder, name);
+		}
+
+		// The file a gallery or chapter would be saved as, if it already exists
+		public static string FindExisting(GalleryInfo info, ChapterEntry chapter, DownloadOptions options)
+		{
+			string path = TargetBaseName(info, chapter, options) + extensions[options.Format];
+			return File.Exists(path) || Directory.Exists(path) ? path : null;
+		}
+
+		public static string Pack(IList<string> images, GalleryInfo info, ChapterEntry chapter, DownloadOptions options, Action<string> log = null)
+		{
+			if (images.Count == 0)
+			{
+				throw new InvalidOperationException("No images were downloaded");
+			}
+			if (options.WebPQuality > 0 && options.Format != OutputFormat.Pdf)
+			{
+				images = ConvertToWebp(images, options.WebPQuality, Math.Max(1, options.ParallelImages), log);
+			}
+			ComicInfo comicInfo = CreateComicInfo(info, chapter, images.Count);
+			string baseName = TargetBaseName(info, chapter, options);
+			Directory.CreateDirectory(Path.GetDirectoryName(baseName));
+			string target = UniquePath(baseName, extensions[options.Format]);
 
 			switch (options.Format)
 			{

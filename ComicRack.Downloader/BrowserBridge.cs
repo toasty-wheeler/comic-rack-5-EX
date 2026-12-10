@@ -167,7 +167,9 @@ namespace cYo.Projects.ComicRack.Downloader
 			return new JObject
 			{
 				["supported"] = site != null,
-				["site"] = site?.Name
+				["site"] = site?.Name,
+				// Lets the extension mark pages that were downloaded before
+				["downloaded"] = manager.CheckDuplicate(url)
 			};
 		}
 
@@ -178,9 +180,19 @@ namespace cYo.Projects.ComicRack.Downloader
 			{
 				throw new BridgeException(400, "Missing page URL");
 			}
+			// The extension asks again with force when the user wants a second copy
+			bool force = body["force"]?.Type == JTokenType.Boolean && (bool)body["force"];
+			if (!force)
+			{
+				string duplicate = manager.CheckDuplicate(url);
+				if (duplicate != null)
+				{
+					return new JObject { ["mode"] = "duplicate", ["message"] = duplicate };
+				}
+			}
 			BrowserJob bj = new BrowserJob
 			{
-				Job = manager.AddExternal(url, getOptions())
+				Job = manager.AddExternal(url, getOptions(), force)
 			};
 			DownloadJob job = bj.Job;
 			job.Site = "Browser";
@@ -214,6 +226,19 @@ namespace cYo.Projects.ComicRack.Downloader
 			info.ModuleName = job.Site;
 			bj.Info = info;
 			job.Title = FirstNonEmpty(info["Title"], (string)body["title"], url);
+			string existing = force ? null : ComicPackager.FindExisting(info, null, job.Options);
+			if (existing != null)
+			{
+				// Same title saved before under another address
+				jobs.TryRemove(job.Id, out _);
+				job.WriteLog("Already downloaded: " + existing);
+				job.IsSkipped = true;
+				job.Progress = 1f;
+				job.StatusText = "Already downloaded";
+				job.Status = DownloadStatus.Completed;
+				manager.CompleteExternal(job);
+				return new JObject { ["mode"] = "duplicate", ["message"] = $"\"{job.Title}\" was already downloaded:\n{existing}" };
+			}
 
 			if (pages == null || pages.Count == 0)
 			{
@@ -368,6 +393,7 @@ namespace cYo.Projects.ComicRack.Downloader
 				job.StatusText = "Packing";
 				string output = ComicPackager.Pack(files, bj.Info, null, job.Options, job.WriteLog);
 				job.WriteLog("Saved " + output);
+				manager.History?.Add(bj.Info.Url, output, job.Title);
 				job.AddOutput(output);
 				job.Progress = 1f;
 				job.StatusText = "Done";
