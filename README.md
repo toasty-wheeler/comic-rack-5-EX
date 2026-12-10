@@ -29,6 +29,9 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
 - Hovering over a `.cbz` or `.cbr` file in Explorer shows its ComicInfo.xml details, and the preview pane (Alt+P) shows its pages. This is the [Comic Shell Extension](https://github.com/theotocopulitos/comicInfoTooltip) by theotocopulitos, used under the same licence as ComicRack with the author's permission; its source is in `ShellExtension/` and the build compiles it.
 - It is on by default and installed for your Windows account only, without administrator rights. Turn it off in Preferences > Advanced > Explorer Integration. Explorer may need a restart before the change shows. It needs 64-bit Windows.
 
+### Android app
+- **ComicRack Reader**, in `Android/`, is a new open-source Android app that syncs with ComicRack over Wi-Fi using the original app's protocol, so no setup on the PC changes: add the phone in Edit › Devices and choose the lists to sync. Reading position, ratings and bookmarks come back at each sync. It has a library with your reading lists and a page reader with zoom and right-to-left manga. See [Android/README.md](Android/README.md); the APK is built by GitHub Actions.
+
 ### Library
 - Library folders are watched by default. New, moved or renamed books are imported once they are fully written.
 - When the library is empty, an arrow points to the Downloads tab and a short guide explains it, with a button to choose your library folder. That folder is watched and downloads are saved there.

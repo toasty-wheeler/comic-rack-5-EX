@@ -45,8 +45,9 @@ The project has two modules:
   `./gradlew :sync-core:test`.
 - `app`: the Android app (Jetpack Compose). Needs the Android SDK: `./gradlew :app:assembleDebug`.
 
-GitHub Actions builds both on every push and keeps the APKs as a build artifact; tagging a commit
-`v…` attaches the APK to a release. Release builds are signed with the debug key until a release key
+Run these from the `Android` folder. GitHub Actions (`.github/workflows/android.yml`) builds both
+whenever something in `Android/` changes and keeps the APKs as a build artifact; tagging a commit
+`android-v…` attaches the APK to a release. Release builds are signed with the debug key until a release key
 is configured.
 
 `./gradlew :sync-core:runTestServer -Pfolder=<folder>` runs the sync server on a PC, for testing
@@ -73,4 +74,4 @@ The protocol was implemented from ComicRack's open-source desktop code (`Wireles
 
 ## Licence
 
-GPL v2, like ComicRack Community Edition. See [LICENSE](LICENSE).
+GPL v2, like the rest of this repository. See [LICENSE.txt](../LICENSE.txt).
