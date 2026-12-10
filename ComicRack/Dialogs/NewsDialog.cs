@@ -37,6 +37,18 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			splitContainer.SplitterDistance = FormUtility.ScaleDpiX(splitContainer.SplitterDistance);
 			LocalizeUtility.Localize(this, null);
 			chkNewsStartup.Checked = Program.Settings.NewsStartup;
+			// A news item from a web comic's feed links to a comic page: make a web comic from it
+			ContextMenuStrip itemMenu = new ContextMenuStrip();
+			ToolStripMenuItem addWebComic = new ToolStripMenuItem("Add as Web Comic...", null, (s, e) =>
+			{
+				if (listNewItems.FocusedItem?.Tag is NewsChannelItem item && !string.IsNullOrEmpty(item.Link))
+				{
+					WebComicDialog.Show(this, item.Link);
+				}
+			});
+			itemMenu.Items.Add(addWebComic);
+			itemMenu.Opening += (s, e) => e.Cancel = !(listNewItems.FocusedItem?.Tag is NewsChannelItem item) || string.IsNullOrEmpty(item.Link);
+			listNewItems.ContextMenuStrip = itemMenu;
 		}
 
 		private void webBrowser_Navigating(object sender, WebBrowserNavigatingEventArgs e)

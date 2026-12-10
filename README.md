@@ -10,6 +10,15 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
 - About 19 modules depend on a closed-source HDoujin function and do not work.
 - A **browser extension** (`BrowserExtension/`, Chromium MV3) sends the comic on the current page to ComicRack. The browser fetches the page and images when you click; ComicRack reads the metadata and adds the book to the library. The extension talks only to a local bridge on `127.0.0.1` and never passes cookies or sessions to ComicRack.
 
+### Web comics
+- **Add Web Comic…** (File and Tools menus, the Downloads tab, and right-click on a download or a News item) makes a web comic (`.cbw`) from a comic's web page or its RSS/Atom feed. Paste an address and press Detect: ComicRack finds the strip image, the "next" and "first" links, checks them on a second page and shows the first pages before you save.
+  - If the comic's pages have a "next" link, the web comic starts at the first page and follows the links, so it has the whole archive. If they don't, it reads the pages the feed lists (older ones drop off as the feed moves on).
+  - Pasting a feed address into the Downloads tab opens Add Web Comic.
+  - The patterns can be edited by hand if a site needs it.
+- Web comics are checked for new pages every hour while ComicRack runs (File > Check Web Comics Every Hour, on by default).
+- Web comic pages are now kept in the internet cache, as was intended. Before, every page was downloaded again each time a web comic was opened or updated, and a web comic couldn't open while its site was down.
+- Web comics only work for sites that send the comic in the page itself. Pages built by JavaScript, or behind a bot check, can't be read.
+
 ### Library
 - Library folders are watched by default. New, moved or renamed books are imported once they are fully written.
 - When the library is empty, an arrow points to the Downloads tab and a short guide explains it, with a button to choose your library folder. That folder is watched and downloads are saved there.

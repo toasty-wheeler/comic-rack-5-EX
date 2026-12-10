@@ -220,6 +220,8 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 
 		private bool updateWebComicsStartup;
 
+		private bool updateWebComicsHourly = true;
+
 		private bool newsStartup = true;
 
 		private readonly List<string> lastOpenFiles = new List<string>();
@@ -1223,6 +1225,21 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 					updateWebComicsStartup = value;
 					FireEvent(this.CheckWebComicsStartupChanged);
 				}
+			}
+		}
+
+		[Category("Starting ComicRack")]
+		[Description("Check web comics for new pages every hour while ComicRack runs")]
+		[DefaultValue(true)]
+		public bool UpdateWebComicsHourly
+		{
+			get
+			{
+				return updateWebComicsHourly;
+			}
+			set
+			{
+				updateWebComicsHourly = value;
 			}
 		}
 
