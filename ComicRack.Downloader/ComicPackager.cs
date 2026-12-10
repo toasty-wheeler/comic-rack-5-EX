@@ -5,6 +5,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using cYo.Projects.ComicRack.Engine;
 using cYo.Projects.ComicRack.Engine.IO;
 using cYo.Projects.ComicRack.Engine.IO.Provider;
@@ -76,13 +78,9 @@ namespace cYo.Projects.ComicRack.Downloader
 			{ OutputFormat.Folder, string.Empty }
 		};
 
-		public static string Pack(IList<string> images, GalleryInfo info, ChapterEntry chapter, DownloadOptions options)
+		// Folder and file name (without extension) a gallery or chapter is saved as
+		private static string TargetBaseName(GalleryInfo info, ChapterEntry chapter, DownloadOptions options)
 		{
-			if (images.Count == 0)
-			{
-				throw new InvalidOperationException("No images were downloaded");
-			}
-			ComicInfo comicInfo = CreateComicInfo(info, chapter, images.Count);
 			string title = SafeFileName(FirstNonEmpty(info["Title"], UrlUtility.Host(info.Url), "Download"));
 			string folder = string.IsNullOrWhiteSpace(options.OutputFolder) ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) : options.OutputFolder;
 			string name = title;
@@ -102,8 +100,30 @@ namespace cYo.Projects.ComicRack.Downloader
 					name = SafeFileName(series + " - " + title);
 				}
 			}
-			Directory.CreateDirectory(folder);
-			string target = UniquePath(Path.Combine(folder, name), extensions[options.Format]);
+			return Path.Combine(folder, name);
+		}
+
+		// The file a gallery or chapter would be saved as, if it already exists
+		public static string FindExisting(GalleryInfo info, ChapterEntry chapter, DownloadOptions options)
+		{
+			string path = TargetBaseName(info, chapter, options) + extensions[options.Format];
+			return File.Exists(path) || Directory.Exists(path) ? path : null;
+		}
+
+		public static string Pack(IList<string> images, GalleryInfo info, ChapterEntry chapter, DownloadOptions options, Action<string> log = null)
+		{
+			if (images.Count == 0)
+			{
+				throw new InvalidOperationException("No images were downloaded");
+			}
+			if (options.WebPQuality > 0 && options.Format != OutputFormat.Pdf)
+			{
+				images = ConvertToWebp(images, options.WebPQuality, Math.Max(1, options.ParallelImages), log);
+			}
+			ComicInfo comicInfo = CreateComicInfo(info, chapter, images.Count);
+			string baseName = TargetBaseName(info, chapter, options);
+			Directory.CreateDirectory(Path.GetDirectoryName(baseName));
+			string target = UniquePath(baseName, extensions[options.Format]);
 
 			switch (options.Format)
 			{
@@ -124,6 +144,102 @@ namespace cYo.Projects.ComicRack.Downloader
 					break;
 			}
 			return target;
+		}
+
+		// Re-encodes JPEG and opaque PNG pages as lossy WebP, after the approach of the ComicRack WebP Optimizer
+		// plugin (github.com/RayRayElite/comicrack-webp-optimizer): pages that are already WebP, GIFs and
+		// transparent PNGs are left alone, and a page is only replaced when the WebP file is smaller.
+		public static IList<string> ConvertToWebp(IList<string> images, int quality, int parallel, Action<string> log)
+		{
+			quality = Math.Max(1, Math.Min(100, quality));
+			string[] result = images.ToArray();
+			long before = 0;
+			long after = 0;
+			int converted = 0;
+			int failed = 0;
+			string error = null;
+			Parallel.For(0, result.Length, new ParallelOptions { MaxDegreeOfParallelism = parallel }, i =>
+			{
+				string file = result[i];
+				string ext = Path.GetExtension(file).ToLowerInvariant();
+				if (ext != ".jpg" && ext != ".jpeg" && ext != ".png")
+				{
+					return;
+				}
+				try
+				{
+					byte[] data = File.ReadAllBytes(file);
+					byte[] webp;
+					using (System.Drawing.Bitmap bmp = cYo.Common.Drawing.BitmapExtensions.BitmapFromBytes(data))
+					{
+						if (bmp == null || (ext == ".png" && HasTransparency(bmp)))
+						{
+							return;
+						}
+						webp = WebpImage.ConvertoToWebp(bmp, quality);
+					}
+					Interlocked.Add(ref before, data.Length);
+					if (webp == null || webp.Length == 0 || webp.Length >= data.Length)
+					{
+						Interlocked.Add(ref after, data.Length);
+						return;
+					}
+					string target = Path.ChangeExtension(file, ".webp");
+					File.WriteAllBytes(target, webp);
+					File.Delete(file);
+					result[i] = target;
+					Interlocked.Add(ref after, webp.Length);
+					Interlocked.Increment(ref converted);
+				}
+				catch (Exception e)
+				{
+					Interlocked.Increment(ref failed);
+					error = e.Message;
+				}
+			});
+			if (log != null)
+			{
+				if (before > 0)
+				{
+					log($"WebP Q{quality}: {converted} of {result.Length} pages converted, {before / 1024:N0} KB -> {after / 1024:N0} KB ({100.0 - 100.0 * after / before:0}% smaller)");
+				}
+				if (failed > 0)
+				{
+					log($"WebP: {failed} pages kept as downloaded ({error})");
+				}
+			}
+			return result;
+		}
+
+		private static bool HasTransparency(System.Drawing.Bitmap bmp)
+		{
+			if (!System.Drawing.Image.IsAlphaPixelFormat(bmp.PixelFormat))
+			{
+				return false;
+			}
+			// Many PNGs carry an alpha channel that is fully opaque, look at the pixels before skipping them
+			System.Drawing.Rectangle rect = new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height);
+			System.Drawing.Imaging.BitmapData bits = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+			try
+			{
+				byte[] row = new byte[bmp.Width * 4];
+				for (int y = 0; y < bmp.Height; y++)
+				{
+					System.Runtime.InteropServices.Marshal.Copy(bits.Scan0 + y * bits.Stride, row, 0, row.Length);
+					for (int x = 3; x < row.Length; x += 4)
+					{
+						if (row[x] != 255)
+						{
+							return true;
+						}
+					}
+				}
+				return false;
+			}
+			finally
+			{
+				bmp.UnlockBits(bits);
+			}
 		}
 
 		// Feeds the downloaded image files to ComicRack's storage writers

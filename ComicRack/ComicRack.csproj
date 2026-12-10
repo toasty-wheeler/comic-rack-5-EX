@@ -131,6 +131,10 @@
             <CopyToOutputDirectory>Always</CopyToOutputDirectory>
             <TargetPath>Changes.txt</TargetPath>
         </Content>
+        <Content Include="Output\WebComics.json">
+            <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+            <TargetPath>WebComics.json</TargetPath>
+        </Content>
         <Content Include="Output\DefaultLists.txt">
             <CopyToOutputDirectory>Always</CopyToOutputDirectory>
             <TargetPath>DefaultLists.txt</TargetPath>

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using cYo.Common.Windows.Forms.Theme;
 using cYo.Projects.ComicRack.Downloader;
+using cYo.Projects.ComicRack.Viewer.Dialogs;
 
 namespace cYo.Projects.ComicRack.Viewer.Views
 {
@@ -25,6 +26,10 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly Button btDownload = new Button();
 
+		private readonly Button btWebComic = new Button();
+
+		private readonly Button btBrowseWebComics = new Button();
+
 		private readonly ComboBox cbFormat = new ComboBox();
 
 		private readonly TextBox txtFolder = new TextBox();
@@ -38,6 +43,26 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		private readonly CheckBox chkChapters = new CheckBox();
 
 		private readonly CheckBox chkClipboard = new CheckBox();
+
+		private readonly CheckBox chkWebP = new CheckBox();
+
+		private readonly NumericUpDown numWebPQuality = new NumericUpDown();
+
+		private readonly ToolTip toolTip = new ToolTip { AutoPopDelay = 30000, InitialDelay = 300 };
+
+		private const string WebPHelp =
+			"Re-encodes downloaded JPEG and PNG pages as WebP, usually about half the size.\n" +
+			"A page is only replaced when the WebP file is smaller. Pages that are already WebP,\n" +
+			"GIFs and transparent PNGs are kept as they are. Not used for PDF.\n\n" +
+			"Quality (Q) is an encoder setting, not a percentage of quality or of savings:\n" +
+			"  Q60-70   ~62-67% smaller, softer detail and some artefacts on line art\n" +
+			"  Q75      ~60% smaller, good for reading on phones and tablets\n" +
+			"  Q80      ~52% smaller, no visible difference at normal zoom (recommended)\n" +
+			"  Q85      ~41% smaller, for close inspection or large screens\n" +
+			"  Q90      ~23% smaller, near-archival\n" +
+			"  Q95-100  little or no saving; pages that would get bigger are kept as downloaded\n\n" +
+			"Savings are typical figures from the ComicRack WebP Optimizer plugin; scans that\n" +
+			"were already heavily compressed save less. Converted pages cannot be restored to the original.";
 
 		private readonly LinkLabel lnkSites = new LinkLabel();
 
@@ -101,7 +126,17 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				{
 					MangaDownloaderTool.ToolFolder = ToolFolder;
 					ComicsDownloaderTool.ToolFolder = ComicsToolFolder;
-					manager = new DownloadManager(() => new ModuleCatalog(UserModulesFolder, BundledModulesFolder));
+					manager = new DownloadManager(() => new ModuleCatalog(UserModulesFolder, BundledModulesFolder))
+					{
+						// Stops the same gallery or chapter from being downloaded twice
+						History = new DownloadHistory(Path.Combine(Program.Paths.ApplicationDataPath, "DownloadHistory.json"))
+						{
+							LibraryBooks = () => Program.Database?.Books.ToArray()
+								.Where(b => b.IsLinked && !string.IsNullOrWhiteSpace(b.Web))
+								.Select(b => new KeyValuePair<string, string>(b.Web, b.FilePath))
+								?? Enumerable.Empty<KeyValuePair<string, string>>()
+						}
+					};
 					// Handled here rather than by the view, which may never be opened (browser downloads)
 					manager.JobCompleted += Manager_JobCompleted;
 				}
@@ -118,7 +153,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			return new DownloadOptions
 			{
 				OutputFolder = string.IsNullOrEmpty(folder) ? DefaultOutputFolder : folder,
-				Format = Enum.TryParse(Program.Settings.DownloaderFormat, true, out OutputFormat f) ? f : OutputFormat.Cbz
+				Format = Enum.TryParse(Program.Settings.DownloaderFormat, true, out OutputFormat f) ? f : OutputFormat.Cbz,
+				WebPQuality = Program.Settings.DownloaderWebP ? Program.Settings.DownloaderWebPQuality : 0
 			};
 		}
 
@@ -165,13 +201,15 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				ColumnCount = 5,
+				ColumnCount = 7,
 				RowCount = 3,
 				Padding = new Padding(0, 0, 0, 6)
 			};
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
+			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
@@ -196,6 +234,20 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			btDownload.AutoSize = true;
 			btDownload.Click += (s, e) => StartDownload(txtUrl.Text);
 			top.Controls.Add(btDownload, 4, 0);
+			// Web comics are read from the site page by page, and new pages arrive with Update Web Comics
+			btWebComic.Text = "Add Web Comic…";
+			btWebComic.AutoSize = true;
+			btWebComic.Click += (s, e) => AddWebComic(txtUrl.Text.Trim());
+			top.Controls.Add(btWebComic, 5, 0);
+			// About 1,800 web comics ready to add, from dosage's list
+			btBrowseWebComics.Text = "Browse Web Comics…";
+			btBrowseWebComics.AutoSize = true;
+			btBrowseWebComics.Click += (s, e) =>
+			{
+				SaveSettings();
+				WebComicBrowserDialog.Show(FindForm());
+			};
+			top.Controls.Add(btBrowseWebComics, 6, 0);
 
 			top.Controls.Add(MakeLabel("Save as:"), 0, 1);
 			cbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -232,6 +284,23 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				lastClipboard = SafeClipboardText();
 				clipboardTimer.Enabled = chkClipboard.Checked;
 			};
+			chkWebP.Text = "Convert pages to WebP";
+			chkWebP.AutoSize = true;
+			chkWebP.Margin = new Padding(3, 4, 3, 3);
+			options.Controls.Add(chkWebP);
+			Label lblQuality = MakeLabel("Quality:");
+			lblQuality.Margin = new Padding(0, 5, 0, 3);
+			options.Controls.Add(lblQuality);
+			numWebPQuality.Minimum = 50;
+			numWebPQuality.Maximum = 100;
+			numWebPQuality.Width = 50;
+			numWebPQuality.Margin = new Padding(3, 2, 12, 3);
+			options.Controls.Add(numWebPQuality);
+			foreach (Control c in new Control[] { chkWebP, lblQuality, numWebPQuality })
+			{
+				toolTip.SetToolTip(c, WebPHelp);
+			}
+			chkWebP.CheckedChanged += (s, e) => numWebPQuality.Enabled = chkWebP.Checked;
 			lnkSites.AutoSize = true;
 			lnkSites.Margin = new Padding(12, 5, 6, 3);
 			lnkSites.LinkClicked += (s, e) => ShowSupportedSites();
@@ -262,7 +331,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			lnkKapowarr.LinkClicked += (s, e) => ShowKapowarr();
 			options.Controls.Add(lnkKapowarr);
 			top.Controls.Add(options, 0, 2);
-			top.SetColumnSpan(options, 5);
+			top.SetColumnSpan(options, 7);
 
 			lvJobs.Dock = DockStyle.Fill;
 			lvJobs.View = View.Details;
@@ -311,6 +380,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				if (urls.Length > 0)
 				{
 					Clipboard.SetText(urls);
+				}
+			});
+			jobMenu.Items.Add("Add as Web Comic…", null, (s, e) =>
+			{
+				DownloadJob job = SelectedJobs().FirstOrDefault();
+				if (job != null)
+				{
+					AddWebComic(job.Url);
 				}
 			});
 			jobMenu.Items.Add(new ToolStripSeparator());
@@ -472,6 +549,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				WebcomicsView.UnseenChanged -= Webcomics_UnseenChanged;
 				clipboardTimer.Dispose();
 				logTimer.Dispose();
+				toolTip.Dispose();
 			}
 			base.Dispose(disposing);
 		}
@@ -505,11 +583,15 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			chkOpen.Checked = Program.Settings.DownloaderOpenWhenDone;
 			chkChapters.Checked = Program.Settings.DownloaderSelectChapters;
 			chkClipboard.Checked = Program.Settings.DownloaderWatchClipboard;
+			numWebPQuality.Value = Math.Max(numWebPQuality.Minimum, Math.Min(numWebPQuality.Maximum, Program.Settings.DownloaderWebPQuality));
+			chkWebP.Checked = Program.Settings.DownloaderWebP;
+			numWebPQuality.Enabled = chkWebP.Checked;
 			// Browser downloads finish without this tab, so the choices are saved right away
-			foreach (CheckBox cb in new[] { chkAddToLibrary, chkOpen, chkChapters, chkClipboard })
+			foreach (CheckBox cb in new[] { chkAddToLibrary, chkOpen, chkChapters, chkClipboard, chkWebP })
 			{
 				cb.CheckedChanged += (s, e) => SaveSettings();
 			}
+			numWebPQuality.ValueChanged += (s, e) => SaveSettings();
 			cbFormat.SelectedIndexChanged += (s, e) => SaveSettings();
 			txtFolder.Leave += (s, e) => SaveSettings();
 		}
@@ -522,6 +604,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			Program.Settings.DownloaderOpenWhenDone = chkOpen.Checked;
 			Program.Settings.DownloaderSelectChapters = chkChapters.Checked;
 			Program.Settings.DownloaderWatchClipboard = chkClipboard.Checked;
+			Program.Settings.DownloaderWebP = chkWebP.Checked;
+			Program.Settings.DownloaderWebPQuality = (int)numWebPQuality.Value;
 		}
 
 		private OutputFormat CurrentFormat => formats[Math.Max(0, cbFormat.SelectedIndex)].Format;
@@ -531,7 +615,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			return new DownloadOptions
 			{
 				OutputFolder = txtFolder.Text.Trim(),
-				Format = CurrentFormat
+				Format = CurrentFormat,
+				WebPQuality = chkWebP.Checked ? (int)numWebPQuality.Value : 0
 			};
 		}
 
@@ -549,11 +634,60 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				return;
 			}
 			SaveSettings();
-			foreach (string url in urls)
+			// An RSS or Atom feed isn't a gallery: it becomes a web comic
+			string feed = urls.FirstOrDefault(LooksLikeFeed);
+			if (feed != null)
 			{
-				Manager.Add(url, CurrentOptions());
+				urls.Remove(feed);
+				txtUrl.Clear();
+				AddWebComic(feed);
 			}
 			txtUrl.Clear();
+			AddAsking(this, urls, CurrentOptions());
+		}
+
+		// Queues the links; those downloaded before or already in the list are queued again only
+		// when the user says so
+		public static void AddAsking(IWin32Window owner, IEnumerable<string> urls, DownloadOptions options)
+		{
+			List<string> again = new List<string>();
+			List<string> reasons = new List<string>();
+			foreach (string url in urls)
+			{
+				try
+				{
+					Manager.Add(url, options);
+				}
+				catch (DuplicateDownloadException e)
+				{
+					again.Add(url);
+					reasons.Add(e.Message);
+				}
+			}
+			if (again.Count > 0)
+			{
+				string question = again.Count == 1
+					? reasons[0] + "\n\nDownload it again?"
+					: $"{again.Count} of these links were downloaded before or are already in the list:\n\n" + string.Join("\n\n", reasons.Take(5))
+						+ (again.Count > 5 ? $"\n\n…and {again.Count - 5} more" : string.Empty) + "\n\nDownload them again?";
+				if (MessageBox.Show(owner, question, "Already downloaded", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+				{
+					again.ForEach(url => Manager.Add(url, options, force: true));
+				}
+			}
+		}
+
+		private static bool LooksLikeFeed(string url)
+		{
+			string path = new Uri(url).AbsolutePath.ToLowerInvariant().TrimEnd('/');
+			return path.EndsWith(".rss") || path.EndsWith(".atom") || path.EndsWith("/rss.xml") || path.EndsWith("/atom.xml") || path.EndsWith("/feed.xml")
+				|| path.EndsWith("/feed") || path.EndsWith("/rss") || path.EndsWith("/feed/atom") || path.EndsWith("/feed/rss");
+		}
+
+		private void AddWebComic(string url)
+		{
+			SaveSettings();
+			WebComicDialog.Show(FindForm(), Uri.TryCreate(url, UriKind.Absolute, out _) ? url : null);
 		}
 
 		private void BrowseFolder()
@@ -778,7 +912,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		{
 			if (!chkChapters.Checked || IsDisposed)
 			{
-				return chapters;
+				// Without the chapter list, chapters downloaded before are skipped
+				return chapters.Where(c => c.DownloadedTo == null).ToList();
 			}
 			IList<ChapterEntry> result = chapters;
 			Invoke(new Action(() =>
@@ -1101,7 +1236,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				return;
 			}
-			if (Manager.Catalog.FindSite(text) == null || Manager.Jobs.Any(j => j.Url == text && !j.IsFinished))
+			if (Manager.Catalog.FindSite(text) == null || Manager.CheckDuplicate(text) != null)
 			{
 				return;
 			}
@@ -1148,15 +1283,19 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				list.IntegralHeight = false;
 				foreach (ChapterEntry c in chapters)
 				{
-					list.Items.Add(string.IsNullOrWhiteSpace(c.Title) ? c.Url : c.Title, isChecked: true);
+					string name = string.IsNullOrWhiteSpace(c.Title) ? c.Url : c.Title;
+					// Chapters downloaded before start unticked
+					list.Items.Add(c.DownloadedTo != null ? name + "   (downloaded)" : name, isChecked: c.DownloadedTo == null);
 				}
+				int downloaded = chapters.Count(c => c.DownloadedTo != null);
 
 				Label info = new Label
 				{
 					Dock = DockStyle.Top,
 					AutoSize = false,
-					Height = 24,
+					Height = downloaded > 0 ? 40 : 24,
 					Text = $"{chapters.Count} chapters found. Each chapter is saved as its own book."
+						+ (downloaded > 0 ? $"\n{downloaded} were downloaded before and are not ticked; tick them to download them again." : string.Empty)
 				};
 				FlowLayoutPanel buttons = new FlowLayoutPanel
 				{
@@ -1169,9 +1308,17 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				Button cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
 				Button none = new Button { Text = "Select None", AutoSize = true };
 				Button all = new Button { Text = "Select All", AutoSize = true };
+				Button fresh = new Button { Text = "Select New", AutoSize = true, Visible = downloaded > 0 };
 				all.Click += (s, e) => SetAll(true);
 				none.Click += (s, e) => SetAll(false);
-				buttons.Controls.AddRange(new Control[] { cancel, ok, none, all });
+				fresh.Click += (s, e) =>
+				{
+					for (int i = 0; i < list.Items.Count; i++)
+					{
+						list.SetItemChecked(i, chapters[i].DownloadedTo == null);
+					}
+				};
+				buttons.Controls.AddRange(new Control[] { cancel, ok, none, all, fresh });
 				AcceptButton = ok;
 				CancelButton = cancel;
 				Controls.Add(list);

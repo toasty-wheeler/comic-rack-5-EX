@@ -1,0 +1,29 @@
+import "oaidl.idl";
+import "ocidl.idl";
+
+[
+    uuid(1DB03714-8EA5-4591-842A-DF03C9E7566F),
+    version(1.0),
+    helpstring("ComicTooltipExt 1.0 Type Library")
+]
+library ComictooltipextLib
+{
+    importlib("stdole2.tlb");
+
+    [
+        uuid(D15F397E-55D2-4CF8-AD6E-76F3F3A1312A),
+        helpstring("IComicTooltipExt Interface")
+    ]
+    interface IComicTooltipExt : IDispatch
+    {
+    };
+
+    [
+        uuid(47A5205F-CE05-472C-AD85-DDA97106804E),
+        helpstring("ComicTooltipExt Class")
+    ]
+    coclass ComicTooltipExt
+    {
+        [default] interface IComicTooltipExt;
+    };
+};

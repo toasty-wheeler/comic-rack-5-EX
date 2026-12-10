@@ -220,6 +220,8 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 
 		private bool updateWebComicsStartup;
 
+		private bool updateWebComicsHourly = true;
+
 		private bool newsStartup = true;
 
 		private readonly List<string> lastOpenFiles = new List<string>();
@@ -507,6 +509,15 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		} = true;
 
+		// Comic Shell Extension: ComicInfo tooltips and previews for .cbz/.cbr in Explorer (current user only)
+		[Browsable(false)]
+		[DefaultValue(true)]
+		public bool ExplorerShellExtension
+		{
+			get;
+			set;
+		} = true;
+
 		// Downloads tab: the Downloads and Webcomics sections (folded, and the share of the first)
 		[Browsable(false)]
 		[DefaultValue(false)]
@@ -531,6 +542,22 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			get;
 			set;
 		} = 0.5f;
+
+		[Browsable(false)]
+		[DefaultValue(false)]
+		public bool DownloaderWebP
+		{
+			get;
+			set;
+		}
+
+		[Browsable(false)]
+		[DefaultValue(80)]
+		public int DownloaderWebPQuality
+		{
+			get;
+			set;
+		} = 80;
 
 		[DefaultValue(ComicPageType.All)]
 		[Browsable(false)]
@@ -1283,6 +1310,21 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 					updateWebComicsStartup = value;
 					FireEvent(this.CheckWebComicsStartupChanged);
 				}
+			}
+		}
+
+		[Category("Starting ComicRack")]
+		[Description("Check web comics for new pages every hour while ComicRack runs")]
+		[DefaultValue(true)]
+		public bool UpdateWebComicsHourly
+		{
+			get
+			{
+				return updateWebComicsHourly;
+			}
+			set
+			{
+				updateWebComicsHourly = value;
 			}
 		}
 

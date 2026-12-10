@@ -855,6 +855,8 @@ namespace cYo.Projects.ComicRack.Viewer
 			CoverViewItem.ThumbnailSizing = (Program.Settings.CoverThumbnailsSameSize ? CoverThumbnailSizing.Fit : CoverThumbnailSizing.None);
 			ComicBook.NewBooksChecked = Program.Settings.NewBooksChecked;
 			DeviceSyncFactory.SetExtraWifiDeviceAddresses(EngineConfiguration.Default.ExtraWifiDeviceAddresses + "," + Program.Settings.ExtraWifiDeviceAddresses);
+			bool shellExtension = Program.Settings.ExplorerShellExtension;
+			System.Threading.ThreadPool.QueueUserWorkItem(_ => ShellExtension.Apply(shellExtension));
 		}
 
 		private void SettingsChanged(object sender, EventArgs e)
@@ -960,6 +962,9 @@ namespace cYo.Projects.ComicRack.Viewer
 			{
 				UpdateWebComics();
 			}
+			// First check a few minutes after starting (unless that was just done), then every hour
+			webComicTimer.Interval = Program.Settings.UpdateWebComicsStartup ? WebComicCheckInterval : 3 * 60 * 1000;
+			webComicTimer.Start();
 			SuspendLayout();
 			base.Icon = Resources.ComicRackAppSmall;
 			notifyIcon.Icon = base.Icon;
@@ -1101,6 +1106,10 @@ namespace cYo.Projects.ComicRack.Viewer
 		protected override void OnFormClosing(FormClosingEventArgs e)
 		{
 			base.OnFormClosing(e);
+			if (!e.Cancel && !(e.CloseReason == CloseReason.UserClosing && Program.Settings.CloseMinimizesToTray && !menuClose))
+			{
+				webComicTimer.Stop();
+			}
 			if (e.CloseReason == CloseReason.UserClosing && Program.Settings.CloseMinimizesToTray && !menuClose)
 			{
 				MinimizeToTray();
@@ -1294,6 +1303,7 @@ namespace cYo.Projects.ComicRack.Viewer
 			commands.Add(GenerateFrontCoverCache, miCacheThumbnails, tbCacheThumbnails);
 			commands.Add(MenuSynchronizeDevices, miSynchronizeDevices, tsSynchronizeDevices);
 			commands.Add(UpdateWebComics, miUpdateWebComics, tbUpdateWebComics);
+			SetupWebComicCommands();
 			commands.Add(delegate
 			{
 				ShowPendingTasks();
@@ -2028,6 +2038,51 @@ namespace cYo.Projects.ComicRack.Viewer
 		public void UpdateWebComic(ComicBook cb, bool refresh)
 		{
 			Program.QueueManager.AddBookToDynamicUpdate(cb, refresh);
+		}
+
+		private const int WebComicCheckInterval = 60 * 60 * 1000;
+
+		private readonly System.Windows.Forms.Timer webComicTimer = new System.Windows.Forms.Timer();
+
+		// "Add Web Comic…" and "Check Web Comics Every Hour", next to "Update Web Comics" in the File and Tools menus
+		private void SetupWebComicCommands()
+		{
+			ToolStripMenuItem hourly = null;
+			foreach (ToolStripMenuItem update in new[] { miUpdateWebComics, tbUpdateWebComics })
+			{
+				ToolStripItemCollection items = update.Owner?.Items;
+				if (items == null)
+				{
+					continue;
+				}
+				int index = items.IndexOf(update);
+				items.Insert(index + 1, new ToolStripMenuItem("Add Web Comic...", update.Image, (s, e) => AddWebComic()));
+				items.Insert(index + 2, new ToolStripMenuItem("Browse Web Comics...", null, (s, e) => WebComicBrowserDialog.Show(this)));
+				index++;
+				if (hourly == null)
+				{
+					hourly = new ToolStripMenuItem("Check Web Comics Every Hour")
+					{
+						CheckOnClick = true,
+						Checked = Program.Settings.UpdateWebComicsHourly
+					};
+					hourly.CheckedChanged += (s, e) => Program.Settings.UpdateWebComicsHourly = hourly.Checked;
+					items.Insert(index + 2, hourly);
+				}
+			}
+			webComicTimer.Tick += (s, e) =>
+			{
+				webComicTimer.Interval = WebComicCheckInterval;
+				if (Program.Settings.UpdateWebComicsHourly)
+				{
+					UpdateWebComics();
+				}
+			};
+		}
+
+		public void AddWebComic(string url = null)
+		{
+			WebComicDialog.Show(this, url);
 		}
 
 		public bool OpenNextComic(int relative, OpenComicOptions openOptions)

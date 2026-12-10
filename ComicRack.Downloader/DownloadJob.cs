@@ -36,6 +36,9 @@ namespace cYo.Projects.ComicRack.Downloader
 		// Keep going when single images fail instead of failing the whole gallery
 		public bool SkipFailedPages { get; set; }
 
+		// Re-encode JPEG and PNG pages as WebP at this quality (1-100), 0 keeps the pages as downloaded
+		public int WebPQuality { get; set; }
+
 		public DownloadOptions Clone()
 		{
 			return (DownloadOptions)MemberwiseClone();
@@ -74,6 +77,15 @@ namespace cYo.Projects.ComicRack.Downloader
 		public string Error { get; internal set; }
 
 		public DateTime Added { get; } = DateTime.Now;
+
+		// Download even if the same gallery or chapter was downloaded before
+		public bool Force { get; internal set; }
+
+		// A series page: downloading it again fetches only chapters that aren't there yet
+		public bool IsSeries { get; internal set; }
+
+		// Nothing was downloaded because everything was already there
+		public bool IsSkipped { get; internal set; }
 
 		internal CancellationTokenSource Cancellation { get; private set; } = new CancellationTokenSource();
 
@@ -183,6 +195,7 @@ namespace cYo.Projects.ComicRack.Downloader
 				outputFiles.Clear();
 			}
 			progress = 0f;
+			IsSkipped = false;
 			statusText = "Queued";
 			Status = DownloadStatus.Queued;
 		}

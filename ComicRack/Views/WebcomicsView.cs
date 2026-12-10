@@ -72,7 +72,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 					{
 						if (!string.IsNullOrEmpty(entry.Link) && CanDownloadLink(entry.Link))
 						{
-							DownloaderView.Manager.Add(entry.Link, options);
+							try
+							{
+								DownloaderView.Manager.Add(entry.Link, options);
+							}
+							catch (DuplicateDownloadException)
+							{
+								// Downloaded before or already queued
+							}
 						}
 					}
 				}
@@ -805,11 +812,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				return;
 			}
-			DownloadOptions options = DownloaderView.OptionsFromSettings();
-			foreach (DosageComic comic in list)
-			{
-				DownloaderView.Manager.Add(DosageLinks.ArchiveLink(comic), options);
-			}
+			DownloaderView.AddAsking(this, list.Select(DosageLinks.ArchiveLink), DownloaderView.OptionsFromSettings());
 			ShowDownloads();
 		}
 
@@ -820,11 +823,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				return;
 			}
-			DownloadOptions options = DownloaderView.OptionsFromSettings();
-			foreach (WebcomicEntry x in list)
-			{
-				DownloaderView.Manager.Add(x.Link, options);
-			}
+			DownloaderView.AddAsking(this, list.Select(x => x.Link), DownloaderView.OptionsFromSettings());
 			Monitor.Update(() => list.ForEach(x => x.Seen = true));
 			ShowDownloads();
 		}
