@@ -42,6 +42,26 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly CheckBox chkClipboard = new CheckBox();
 
+		private readonly CheckBox chkWebP = new CheckBox();
+
+		private readonly NumericUpDown numWebPQuality = new NumericUpDown();
+
+		private readonly ToolTip toolTip = new ToolTip { AutoPopDelay = 30000, InitialDelay = 300 };
+
+		private const string WebPHelp =
+			"Re-encodes downloaded JPEG and PNG pages as WebP, usually about half the size.\n" +
+			"A page is only replaced when the WebP file is smaller. Pages that are already WebP,\n" +
+			"GIFs and transparent PNGs are kept as they are. Not used for PDF.\n\n" +
+			"Quality (Q) is an encoder setting, not a percentage of quality or of savings:\n" +
+			"  Q60-70   ~62-67% smaller, softer detail and some artefacts on line art\n" +
+			"  Q75      ~60% smaller, good for reading on phones and tablets\n" +
+			"  Q80      ~52% smaller, no visible difference at normal zoom (recommended)\n" +
+			"  Q85      ~41% smaller, for close inspection or large screens\n" +
+			"  Q90      ~23% smaller, near-archival\n" +
+			"  Q95-100  little or no saving; pages that would get bigger are kept as downloaded\n\n" +
+			"Savings are typical figures from the ComicRack WebP Optimizer plugin; scans that\n" +
+			"were already heavily compressed save less. Converted pages cannot be restored to the original.";
+
 		private readonly LinkLabel lnkSites = new LinkLabel();
 
 		private readonly LinkLabel lnkUpdate = new LinkLabel();
@@ -100,7 +120,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			return new DownloadOptions
 			{
 				OutputFolder = string.IsNullOrEmpty(folder) ? DefaultOutputFolder : folder,
-				Format = Enum.TryParse(Program.Settings.DownloaderFormat, true, out OutputFormat f) ? f : OutputFormat.Cbz
+				Format = Enum.TryParse(Program.Settings.DownloaderFormat, true, out OutputFormat f) ? f : OutputFormat.Cbz,
+				WebPQuality = Program.Settings.DownloaderWebP ? Program.Settings.DownloaderWebPQuality : 0
 			};
 		}
 
@@ -216,6 +237,23 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				lastClipboard = SafeClipboardText();
 				clipboardTimer.Enabled = chkClipboard.Checked;
 			};
+			chkWebP.Text = "Convert pages to WebP";
+			chkWebP.AutoSize = true;
+			chkWebP.Margin = new Padding(3, 4, 3, 3);
+			options.Controls.Add(chkWebP);
+			Label lblQuality = MakeLabel("Quality:");
+			lblQuality.Margin = new Padding(0, 5, 0, 3);
+			options.Controls.Add(lblQuality);
+			numWebPQuality.Minimum = 50;
+			numWebPQuality.Maximum = 100;
+			numWebPQuality.Width = 50;
+			numWebPQuality.Margin = new Padding(3, 2, 12, 3);
+			options.Controls.Add(numWebPQuality);
+			foreach (Control c in new Control[] { chkWebP, lblQuality, numWebPQuality })
+			{
+				toolTip.SetToolTip(c, WebPHelp);
+			}
+			chkWebP.CheckedChanged += (s, e) => numWebPQuality.Enabled = chkWebP.Checked;
 			lnkSites.AutoSize = true;
 			lnkSites.Margin = new Padding(12, 5, 6, 3);
 			lnkSites.LinkClicked += (s, e) => ShowSupportedSites();
@@ -376,6 +414,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				}
 				clipboardTimer.Dispose();
 				logTimer.Dispose();
+				toolTip.Dispose();
 			}
 			base.Dispose(disposing);
 		}
@@ -409,11 +448,15 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			chkOpen.Checked = Program.Settings.DownloaderOpenWhenDone;
 			chkChapters.Checked = Program.Settings.DownloaderSelectChapters;
 			chkClipboard.Checked = Program.Settings.DownloaderWatchClipboard;
+			numWebPQuality.Value = Math.Max(numWebPQuality.Minimum, Math.Min(numWebPQuality.Maximum, Program.Settings.DownloaderWebPQuality));
+			chkWebP.Checked = Program.Settings.DownloaderWebP;
+			numWebPQuality.Enabled = chkWebP.Checked;
 			// Browser downloads finish without this tab, so the choices are saved right away
-			foreach (CheckBox cb in new[] { chkAddToLibrary, chkOpen, chkChapters, chkClipboard })
+			foreach (CheckBox cb in new[] { chkAddToLibrary, chkOpen, chkChapters, chkClipboard, chkWebP })
 			{
 				cb.CheckedChanged += (s, e) => SaveSettings();
 			}
+			numWebPQuality.ValueChanged += (s, e) => SaveSettings();
 			cbFormat.SelectedIndexChanged += (s, e) => SaveSettings();
 			txtFolder.Leave += (s, e) => SaveSettings();
 		}
@@ -426,6 +469,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			Program.Settings.DownloaderOpenWhenDone = chkOpen.Checked;
 			Program.Settings.DownloaderSelectChapters = chkChapters.Checked;
 			Program.Settings.DownloaderWatchClipboard = chkClipboard.Checked;
+			Program.Settings.DownloaderWebP = chkWebP.Checked;
+			Program.Settings.DownloaderWebPQuality = (int)numWebPQuality.Value;
 		}
 
 		private OutputFormat CurrentFormat => formats[Math.Max(0, cbFormat.SelectedIndex)].Format;
@@ -435,7 +480,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			return new DownloadOptions
 			{
 				OutputFolder = txtFolder.Text.Trim(),
-				Format = CurrentFormat
+				Format = CurrentFormat,
+				WebPQuality = chkWebP.Checked ? (int)numWebPQuality.Value : 0
 			};
 		}
 

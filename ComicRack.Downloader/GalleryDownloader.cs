@@ -256,7 +256,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 
 			job.StatusText = "Packing";
-			string output = ComicPackager.Pack(files.Where(f => f != null).ToList(), info, chapter, job.Options);
+			string output = ComicPackager.Pack(files.Where(f => f != null).ToList(), info, chapter, job.Options, job.WriteLog);
 			job.WriteLog("Saved " + output);
 			job.AddOutput(output);
 			job.Progress = progressStart + progressRange;

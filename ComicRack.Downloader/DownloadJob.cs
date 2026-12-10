@@ -36,6 +36,9 @@ namespace cYo.Projects.ComicRack.Downloader
 		// Keep going when single images fail instead of failing the whole gallery
 		public bool SkipFailedPages { get; set; }
 
+		// Re-encode JPEG and PNG pages as WebP at this quality (1-100), 0 keeps the pages as downloaded
+		public int WebPQuality { get; set; }
+
 		public DownloadOptions Clone()
 		{
 			return (DownloadOptions)MemberwiseClone();
