@@ -43,6 +43,9 @@ namespace cYo.Projects.ComicRack.Engine
 			ResourceManager = Resources.ResourceManager;
 			DatabaseManager = databaseManager;
 			InternetCache = new FileCache(paths.FileCachePath, 100);
+			// The web comic reader (and anything else using FileCache.Default) caches its downloads here;
+			// without this it re-downloaded every page each time a web comic was opened or updated
+			FileCache.Default = InternetCache;
 			ImagePool = new ImagePool(MemoryThumbnailCacheSize, settings.MemoryThumbCacheSizeMB, settings.MemoryPageCacheCount);
 			ImagePool.Thumbs.DiskCache = new ThumbnailDiskCache<ImageKey>(paths.ThumbnailCachePath, settings.ThumbCacheSizeMB);
 			ImagePool.Pages.DiskCache = new ImageDiskCache<ImageKey>(paths.ImageCachePath, settings.PageCacheSizeMB);

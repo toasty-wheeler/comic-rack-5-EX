@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using cYo.Common.Windows.Forms.Theme;
 using cYo.Projects.ComicRack.Downloader;
+using cYo.Projects.ComicRack.Viewer.Dialogs;
 
 namespace cYo.Projects.ComicRack.Viewer.Views
 {
@@ -24,6 +25,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		private readonly Button btPaste = new Button();
 
 		private readonly Button btDownload = new Button();
+
+		private readonly Button btWebComic = new Button();
 
 		private readonly ComboBox cbFormat = new ComboBox();
 
@@ -140,13 +143,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				Dock = DockStyle.Top,
 				AutoSize = true,
-				ColumnCount = 5,
+				ColumnCount = 6,
 				RowCount = 3,
 				Padding = new Padding(0, 0, 0, 6)
 			};
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
+			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 			top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
@@ -171,6 +175,11 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			btDownload.AutoSize = true;
 			btDownload.Click += (s, e) => StartDownload(txtUrl.Text);
 			top.Controls.Add(btDownload, 4, 0);
+			// Web comics are read from the site page by page, and new pages arrive with Update Web Comics
+			btWebComic.Text = "Add Web Comic…";
+			btWebComic.AutoSize = true;
+			btWebComic.Click += (s, e) => AddWebComic(txtUrl.Text.Trim());
+			top.Controls.Add(btWebComic, 5, 0);
 
 			top.Controls.Add(MakeLabel("Save as:"), 0, 1);
 			cbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -222,7 +231,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			options.Controls.Add(lnkUpdate);
 			options.Controls.Add(lnkExtension);
 			top.Controls.Add(options, 0, 2);
-			top.SetColumnSpan(options, 5);
+			top.SetColumnSpan(options, 6);
 
 			lvJobs.Dock = DockStyle.Fill;
 			lvJobs.View = View.Details;
@@ -259,6 +268,14 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				if (urls.Length > 0)
 				{
 					Clipboard.SetText(urls);
+				}
+			});
+			jobMenu.Items.Add("Add as Web Comic…", null, (s, e) =>
+			{
+				DownloadJob job = SelectedJobs().FirstOrDefault();
+				if (job != null)
+				{
+					AddWebComic(job.Url);
 				}
 			});
 			jobMenu.Items.Add(new ToolStripSeparator());
@@ -436,11 +453,32 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				return;
 			}
 			SaveSettings();
+			// An RSS or Atom feed isn't a gallery: it becomes a web comic
+			string feed = urls.FirstOrDefault(LooksLikeFeed);
+			if (feed != null)
+			{
+				urls.Remove(feed);
+				txtUrl.Clear();
+				AddWebComic(feed);
+			}
 			foreach (string url in urls)
 			{
 				Manager.Add(url, CurrentOptions());
 			}
 			txtUrl.Clear();
+		}
+
+		private static bool LooksLikeFeed(string url)
+		{
+			string path = new Uri(url).AbsolutePath.ToLowerInvariant().TrimEnd('/');
+			return path.EndsWith(".rss") || path.EndsWith(".atom") || path.EndsWith("/rss.xml") || path.EndsWith("/atom.xml") || path.EndsWith("/feed.xml")
+				|| path.EndsWith("/feed") || path.EndsWith("/rss") || path.EndsWith("/feed/atom") || path.EndsWith("/feed/rss");
+		}
+
+		private void AddWebComic(string url)
+		{
+			SaveSettings();
+			WebComicDialog.Show(FindForm(), Uri.TryCreate(url, UriKind.Absolute, out _) ? url : null);
 		}
 
 		private void BrowseFolder()
