@@ -73,6 +73,15 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		public DateTime Added { get; } = DateTime.Now;
 
+		// Download even if the same gallery or chapter was downloaded before
+		public bool Force { get; internal set; }
+
+		// A series page: downloading it again fetches only chapters that aren't there yet
+		public bool IsSeries { get; internal set; }
+
+		// Nothing was downloaded because everything was already there
+		public bool IsSkipped { get; internal set; }
+
 		internal CancellationTokenSource Cancellation { get; private set; } = new CancellationTokenSource();
 
 		public DownloadJob(string url, DownloadOptions options)
@@ -181,6 +190,7 @@ namespace cYo.Projects.ComicRack.Downloader
 				outputFiles.Clear();
 			}
 			progress = 0f;
+			IsSkipped = false;
 			statusText = "Queued";
 			Status = DownloadStatus.Queued;
 		}

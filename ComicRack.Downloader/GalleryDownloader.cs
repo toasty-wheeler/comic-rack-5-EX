@@ -32,6 +32,9 @@ namespace cYo.Projects.ComicRack.Downloader
 		public string Chapter { get; set; }
 
 		public string Language { get; set; }
+
+		// The file this chapter was downloaded to before, if it is still there
+		public string DownloadedTo { get; set; }
 	}
 
 	internal class PageRequest
@@ -61,7 +64,10 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		private CancellationToken cancel;
 
-		public Action<string> Enqueue { get; set; }
+		// Queues a gallery found on a tag or search page; false if it was downloaded before
+		public Func<string, bool> Enqueue { get; set; }
+
+		public DownloadHistory History { get; set; }
 
 		public Func<string, string> GetSetting { get; set; }
 
@@ -98,9 +104,15 @@ namespace cYo.Projects.ComicRack.Downloader
 					GetSetting = name => GetSetting?.Invoke(name) ?? DefaultSetting(name),
 					Enqueue = url =>
 					{
-						enqueued++;
-						job.WriteLog("Queued " + url);
-						Enqueue?.Invoke(url);
+						if (Enqueue == null || Enqueue(url))
+						{
+							enqueued++;
+							job.WriteLog("Queued " + url);
+						}
+						else
+						{
+							job.WriteLog("Skipped " + url + " (already downloaded or in the list)");
+						}
 					}
 				};
 				script.Register();
@@ -144,18 +156,52 @@ namespace cYo.Projects.ComicRack.Downloader
 				tempRoot = Path.Combine(Path.GetTempPath(), "ComicRackDownloads", job.Id.ToString("N"));
 				if (chapters.Count == 0)
 				{
+					string existing = job.Force ? null : ComicPackager.FindExisting(info, null, job.Options);
+					if (existing != null)
+					{
+						Skip("Already downloaded: " + existing);
+						return;
+					}
 					DownloadGallery(script, info, null, job.Url, tempRoot, 0f, 1f);
 				}
 				else
 				{
 					job.WriteLog($"Found {chapters.Count} chapters");
+					job.IsSeries = true;
+					foreach (ChapterEntry c in chapters)
+					{
+						c.DownloadedTo = History?.Find(c.Url)?.Path ?? ComicPackager.FindExisting(info, c, job.Options);
+					}
+					int downloaded = chapters.Count(c => c.DownloadedTo != null);
+					if (downloaded > 0)
+					{
+						job.WriteLog($"{downloaded} of them were downloaded before");
+					}
 					if (SelectChapters != null && chapters.Count > 1)
 					{
+						// The chapter list leaves chapters downloaded before unticked; what the user ticks is downloaded
 						job.StatusText = "Waiting for chapter selection";
-						chapters = SelectChapters(job, info, chapters)?.ToList() ?? new List<ChapterEntry>();
-						if (chapters.Count == 0)
+						// null: the user canceled; empty: nothing new to download
+						IList<ChapterEntry> selected = SelectChapters(job, info, chapters);
+						if (selected == null || (selected.Count == 0 && downloaded == 0))
 						{
 							throw new OperationCanceledException();
+						}
+						chapters = selected.ToList();
+						if (chapters.Count == 0)
+						{
+							Skip("All chapters were downloaded before");
+							return;
+						}
+					}
+					else
+					{
+						// Chapters already there are always skipped, so a series can be downloaded again for its new chapters
+						chapters = chapters.Where(c => c.DownloadedTo == null).ToList();
+						if (chapters.Count == 0)
+						{
+							Skip(downloaded == 1 ? "Already downloaded" : "All chapters were downloaded before");
+							return;
 						}
 					}
 					for (int i = 0; i < chapters.Count; i++)
@@ -194,6 +240,15 @@ namespace cYo.Projects.ComicRack.Downloader
 					}
 				}
 			}
+		}
+
+		private void Skip(string message)
+		{
+			job.WriteLog(message + ". Use Retry to download it again.");
+			job.IsSkipped = true;
+			job.Progress = 1f;
+			job.StatusText = message;
+			job.Status = DownloadStatus.Completed;
 		}
 
 		private void DownloadGallery(ModuleScript script, GalleryInfo info, ChapterEntry chapter, string url, string tempFolder, float progressStart, float progressRange)
@@ -258,6 +313,7 @@ namespace cYo.Projects.ComicRack.Downloader
 			job.StatusText = "Packing";
 			string output = ComicPackager.Pack(files.Where(f => f != null).ToList(), info, chapter, job.Options, job.WriteLog);
 			job.WriteLog("Saved " + output);
+			History?.Add(url, output, chapter != null ? job.Title + " - " + (chapter.Title ?? chapter.Chapter) : job.Title);
 			job.AddOutput(output);
 			job.Progress = progressStart + progressRange;
 			try

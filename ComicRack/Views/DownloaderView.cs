@@ -103,7 +103,17 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				if (manager == null)
 				{
-					manager = new DownloadManager(() => new ModuleCatalog(UserModulesFolder, BundledModulesFolder));
+					manager = new DownloadManager(() => new ModuleCatalog(UserModulesFolder, BundledModulesFolder))
+					{
+						// Stops the same gallery or chapter from being downloaded twice
+						History = new DownloadHistory(Path.Combine(Program.Paths.ApplicationDataPath, "DownloadHistory.json"))
+						{
+							LibraryBooks = () => Program.Database?.Books.ToArray()
+								.Where(b => b.IsLinked && !string.IsNullOrWhiteSpace(b.Web))
+								.Select(b => new KeyValuePair<string, string>(b.Web, b.FilePath))
+								?? Enumerable.Empty<KeyValuePair<string, string>>()
+						}
+					};
 					// Handled here rather than by the view, which may never be opened (browser downloads)
 					manager.JobCompleted += Manager_JobCompleted;
 				}
@@ -507,11 +517,32 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				txtUrl.Clear();
 				AddWebComic(feed);
 			}
+			List<string> again = new List<string>();
+			List<string> reasons = new List<string>();
 			foreach (string url in urls)
 			{
-				Manager.Add(url, CurrentOptions());
+				try
+				{
+					Manager.Add(url, CurrentOptions());
+				}
+				catch (DuplicateDownloadException e)
+				{
+					again.Add(url);
+					reasons.Add(e.Message);
+				}
 			}
 			txtUrl.Clear();
+			if (again.Count > 0)
+			{
+				string question = again.Count == 1
+					? reasons[0] + "\n\nDownload it again?"
+					: $"{again.Count} of these links were downloaded before or are already in the list:\n\n" + string.Join("\n\n", reasons.Take(5))
+						+ (again.Count > 5 ? $"\n\n…and {again.Count - 5} more" : string.Empty) + "\n\nDownload them again?";
+				if (MessageBox.Show(this, question, "Already downloaded", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+				{
+					again.ForEach(url => Manager.Add(url, CurrentOptions(), force: true));
+				}
+			}
 		}
 
 		private static bool LooksLikeFeed(string url)
@@ -724,7 +755,8 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		{
 			if (!chkChapters.Checked || IsDisposed)
 			{
-				return chapters;
+				// Without the chapter list, chapters downloaded before are skipped
+				return chapters.Where(c => c.DownloadedTo == null).ToList();
 			}
 			IList<ChapterEntry> result = chapters;
 			Invoke(new Action(() =>
@@ -831,7 +863,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			{
 				return;
 			}
-			if (Manager.Catalog.FindSite(text) == null || Manager.Jobs.Any(j => j.Url == text && !j.IsFinished))
+			if (Manager.Catalog.FindSite(text) == null || Manager.CheckDuplicate(text) != null)
 			{
 				return;
 			}
@@ -878,15 +910,19 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				list.IntegralHeight = false;
 				foreach (ChapterEntry c in chapters)
 				{
-					list.Items.Add(string.IsNullOrWhiteSpace(c.Title) ? c.Url : c.Title, isChecked: true);
+					string name = string.IsNullOrWhiteSpace(c.Title) ? c.Url : c.Title;
+					// Chapters downloaded before start unticked
+					list.Items.Add(c.DownloadedTo != null ? name + "   (downloaded)" : name, isChecked: c.DownloadedTo == null);
 				}
+				int downloaded = chapters.Count(c => c.DownloadedTo != null);
 
 				Label info = new Label
 				{
 					Dock = DockStyle.Top,
 					AutoSize = false,
-					Height = 24,
+					Height = downloaded > 0 ? 40 : 24,
 					Text = $"{chapters.Count} chapters found. Each chapter is saved as its own book."
+						+ (downloaded > 0 ? $"\n{downloaded} were downloaded before and are not ticked; tick them to download them again." : string.Empty)
 				};
 				FlowLayoutPanel buttons = new FlowLayoutPanel
 				{
@@ -899,9 +935,17 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 				Button cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
 				Button none = new Button { Text = "Select None", AutoSize = true };
 				Button all = new Button { Text = "Select All", AutoSize = true };
+				Button fresh = new Button { Text = "Select New", AutoSize = true, Visible = downloaded > 0 };
 				all.Click += (s, e) => SetAll(true);
 				none.Click += (s, e) => SetAll(false);
-				buttons.Controls.AddRange(new Control[] { cancel, ok, none, all });
+				fresh.Click += (s, e) =>
+				{
+					for (int i = 0; i < list.Items.Count; i++)
+					{
+						list.SetItemChecked(i, chapters[i].DownloadedTo == null);
+					}
+				};
+				buttons.Controls.AddRange(new Control[] { cancel, ok, none, all, fresh });
 				AcceptButton = ok;
 				CancelButton = cancel;
 				Controls.Add(list);

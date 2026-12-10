@@ -28,6 +28,9 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		public Func<DownloadJob, GalleryInfo, IList<ChapterEntry>, IList<ChapterEntry>> SelectChapters { get; set; }
 
+		// Downloads made earlier; null keeps only the check against the current list
+		public DownloadHistory History { get; set; }
+
 		public event EventHandler<DownloadJob> JobAdded;
 
 		public event EventHandler<DownloadJob> JobChanged;
@@ -73,9 +76,37 @@ namespace cYo.Projects.ComicRack.Downloader
 			}
 		}
 
-		public DownloadJob Add(string url, DownloadOptions options)
+		// Why the page shouldn't be downloaded again: it is in the list or was downloaded before; null if it is new
+		public string CheckDuplicate(string url)
 		{
-			DownloadJob job = new DownloadJob(url, options.Clone());
+			string key = DownloadHistory.Normalize(url);
+			if (key == null)
+			{
+				return null;
+			}
+			DownloadJob same = Jobs.FirstOrDefault(j => !j.IsSkipped && !(j.IsSeries && j.IsFinished) && DownloadHistory.Normalize(j.Url) == key
+				&& (j.Status == DownloadStatus.Queued || j.Status == DownloadStatus.Running || (j.Status == DownloadStatus.Completed && j.OutputFiles.Length > 0)));
+			if (same != null)
+			{
+				return same.Status == DownloadStatus.Completed
+					? $"\"{same.Title}\" was already downloaded:\n{same.OutputFiles[0]}"
+					: $"\"{same.Title}\" is already in the download list.";
+			}
+			return History?.Find(url)?.Describe();
+		}
+
+		// Throws DuplicateDownloadException for a page that is already queued or downloaded, unless force is set
+		public DownloadJob Add(string url, DownloadOptions options, bool force = false)
+		{
+			if (!force)
+			{
+				string duplicate = CheckDuplicate(url);
+				if (duplicate != null)
+				{
+					throw new DuplicateDownloadException(duplicate);
+				}
+			}
+			DownloadJob job = new DownloadJob(url, options.Clone()) { Force = force };
 			job.Changed += Job_Changed;
 			lock (sync)
 			{
@@ -89,9 +120,9 @@ namespace cYo.Projects.ComicRack.Downloader
 
 		// A job whose pages are supplied from outside (the browser extension) instead of a worker;
 		// it is listed like any other job but never picked up by the workers while running
-		public DownloadJob AddExternal(string url, DownloadOptions options)
+		public DownloadJob AddExternal(string url, DownloadOptions options, bool force = false)
 		{
-			DownloadJob job = new DownloadJob(url, options.Clone());
+			DownloadJob job = new DownloadJob(url, options.Clone()) { Force = force };
 			job.Changed += Job_Changed;
 			job.Status = DownloadStatus.Running;
 			lock (sync)
@@ -122,6 +153,8 @@ namespace cYo.Projects.ComicRack.Downloader
 		{
 			if (job.IsFinished)
 			{
+				// Asking for it again means the user wants it again
+				job.Force = true;
 				job.Reset();
 				workAvailable.Set();
 			}
@@ -192,7 +225,19 @@ namespace cYo.Projects.ComicRack.Downloader
 				}
 				GalleryDownloader downloader = new GalleryDownloader(Catalog, job)
 				{
-					Enqueue = url => Add(url, job.Options),
+					Enqueue = url =>
+					{
+						try
+						{
+							Add(url, job.Options);
+							return true;
+						}
+						catch (DuplicateDownloadException)
+						{
+							return false;
+						}
+					},
+					History = History,
 					GetSetting = GetSetting,
 					SelectChapters = SelectChapters
 				};
