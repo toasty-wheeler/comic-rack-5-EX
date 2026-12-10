@@ -79,6 +79,7 @@
       <Version>153.0.7999</Version>
     </PackageReference>
     <PackageReference Include="CSJ2K" Version="3.0.0" />
+    <PackageReference Include="HtmlAgilityPack" Version="1.11.71" />
     <PackageReference Include="LibHeifSharp" Version="3.2.0" />
     <PackageReference Include="Microsoft.Bcl.Numerics" Version="10.0.10" />
     <PackageReference Include="MySqlConnector">

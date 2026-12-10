@@ -180,6 +180,37 @@ namespace cYo.Projects.ComicRack.Engine.IO
 				set;
 			}
 
+			// "XPath" for an XPath expression (one alternative per line, the first that matches is used);
+			// anything else is a regular expression
+			[XmlAttribute]
+			[DefaultValue(null)]
+			public string Kind
+			{
+				get;
+				set;
+			}
+
+			// Regular expression group holding the link; 0 uses the group named "link" or the whole match
+			[XmlAttribute]
+			[DefaultValue(0)]
+			public int Group
+			{
+				get;
+				set;
+			}
+
+			// On the link part of a browse scraper: the link goes to the previous page, so the
+			// scraper starts at the newest page and walks back to the first one
+			[XmlAttribute]
+			[DefaultValue(false)]
+			public bool Previous
+			{
+				get;
+				set;
+			}
+
+			public bool IsXPath => string.Equals(Kind, "XPath", StringComparison.OrdinalIgnoreCase);
+
 			[XmlText]
 			public string Pattern
 			{
@@ -634,6 +665,55 @@ namespace cYo.Projects.ComicRack.Engine.IO
 
 		public static IEnumerable<PageLink> GetBrowseScraperPages(bool refresh, string startPage, PagePart nextLink, IEnumerable<PagePart> imageLinks, HashSet<string> trackback)
 		{
+			if (nextLink.Previous)
+			{
+				return GetBackwardScraperPages(refresh, startPage, nextLink, imageLinks, trackback);
+			}
+			return GetForwardScraperPages(refresh, startPage, nextLink, imageLinks, trackback);
+		}
+
+		// Starts at the newest page (always read again, that's where new pages show up) and follows the
+		// "previous" links back to the first page; the older pages come from the cache after the first time
+		private static IEnumerable<PageLink> GetBackwardScraperPages(bool refresh, string startPage, PagePart previousLink, IEnumerable<PagePart> imageLinks, HashSet<string> trackback)
+		{
+			Log("Previous Link: {0}", previousLink);
+			List<KeyValuePair<string, string>> pages = new List<KeyValuePair<string, string>>();
+			HashSet<string> visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			Uri current = new Uri(startPage);
+			bool first = true;
+			while (current != null && visited.Add(current.ToString()))
+			{
+				string page = current.ToString();
+				string pageText;
+				try
+				{
+					pageText = ReadText(page, refresh || first);
+				}
+				catch
+				{
+					break;
+				}
+				if (string.IsNullOrEmpty(pageText))
+				{
+					break;
+				}
+				first = false;
+				pages.Add(new KeyValuePair<string, string>(page, pageText));
+				string previous = MatchesRegex(pageText, previousLink).FirstOrDefault();
+				current = string.IsNullOrEmpty(previous) ? null : MakeAbsolute(current, previous, GetHeaderBaseUri(pageText));
+			}
+			pages.Reverse();
+			foreach (KeyValuePair<string, string> p in pages)
+			{
+				foreach (PageLink link in GetIndexScraperPages(refresh, p.Key, p.Value, imageLinks, trackback))
+				{
+					yield return link;
+				}
+			}
+		}
+
+		private static IEnumerable<PageLink> GetForwardScraperPages(bool refresh, string startPage, PagePart nextLink, IEnumerable<PagePart> imageLinks, HashSet<string> trackback)
+		{
 			Log("Next Link: {0}", nextLink);
 			Log(delegate(TextWriter t)
 			{
@@ -694,6 +774,10 @@ namespace cYo.Projects.ComicRack.Engine.IO
 
 		private static IEnumerable<string> MatchesRegex(string text, PagePart regex)
 		{
+			if (regex.IsXPath)
+			{
+				return MatchesXPath(text, regex.Pattern).Take(regex.MaximumMatches).ToList();
+			}
 			if (!string.IsNullOrEmpty(regex.Cut))
 			{
 				Regex regex2 = CreateRegex(regex.Cut);
@@ -705,8 +789,64 @@ namespace cYo.Projects.ComicRack.Engine.IO
 				text = GetValue(match);
 			}
 			Regex regex3 = CreateRegex(regex.Pattern);
+			int group = regex.Group;
 			return regex3.Matches(text).OfType<Match>().Take(regex.MaximumMatches)
-				.Select(GetValue);
+				.Select(m => GetValue(m, group));
+		}
+
+		// Attributes that hold links, in the order they are tried on a matched element
+		private static readonly string[] linkAttributes = { "src", "href", "data-src", "srcset", "data", "background", "action" };
+
+		// Evaluates XPath alternatives (one per line) on the page; a matched element gives its link
+		// attribute (src, href, ...), a matched attribute or string gives its value
+		private static IEnumerable<string> MatchesXPath(string html, string expressions)
+		{
+			HtmlAgilityPack.HtmlDocument doc = new HtmlAgilityPack.HtmlDocument();
+			doc.LoadHtml(html);
+			System.Xml.XPath.XPathNavigator navigator = doc.CreateNavigator();
+			foreach (string expression in (expressions ?? string.Empty).Split('\n').Select(e => e.Trim()).Where(e => e.Length > 0))
+			{
+				List<string> values = new List<string>();
+				object result;
+				try
+				{
+					result = navigator.Evaluate(expression);
+				}
+				catch (Exception e)
+				{
+					Log("Invalid XPath {0}: {1}", expression, e.Message);
+					continue;
+				}
+				if (result is System.Xml.XPath.XPathNodeIterator nodes)
+				{
+					while (nodes.MoveNext())
+					{
+						string value = null;
+						if (nodes.Current is HtmlAgilityPack.HtmlNodeNavigator hn && nodes.Current.NodeType == System.Xml.XPath.XPathNodeType.Element)
+						{
+							value = linkAttributes.Select(a => hn.CurrentNode.GetAttributeValue(a, null)).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+						}
+						else
+						{
+							value = nodes.Current.Value;
+						}
+						if (!string.IsNullOrWhiteSpace(value))
+						{
+							values.Add(HtmlAgilityPack.HtmlEntity.DeEntitize(value.Trim()));
+						}
+					}
+				}
+				else if (result is string text && !string.IsNullOrWhiteSpace(text))
+				{
+					values.Add(text.Trim());
+				}
+				if (values.Count > 0)
+				{
+					// Like dosage: the first expression that matches is used
+					return values.Distinct().ToList();
+				}
+			}
+			return Enumerable.Empty<string>();
 		}
 
 		private static Regex CreateRegex(string pattern)
@@ -741,7 +881,12 @@ namespace cYo.Projects.ComicRack.Engine.IO
 
 		private static string GetValue(Match m)
 		{
-			string value = m.Groups["link"].Value;
+			return GetValue(m, 0);
+		}
+
+		private static string GetValue(Match m, int group)
+		{
+			string value = group > 0 ? m.Groups[group].Value : m.Groups["link"].Value;
 			if (string.IsNullOrEmpty(value))
 			{
 				value = m.Value;
