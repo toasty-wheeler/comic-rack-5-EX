@@ -474,6 +474,22 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		}
 
+		[Browsable(false)]
+		[DefaultValue(false)]
+		public bool DownloaderWebP
+		{
+			get;
+			set;
+		}
+
+		[Browsable(false)]
+		[DefaultValue(80)]
+		public int DownloaderWebPQuality
+		{
+			get;
+			set;
+		} = 80;
+
 		[DefaultValue(ComicPageType.All)]
 		[Browsable(false)]
 		public ComicPageType PageFilter
