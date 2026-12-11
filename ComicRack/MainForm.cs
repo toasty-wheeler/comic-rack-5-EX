@@ -858,6 +858,7 @@ namespace cYo.Projects.ComicRack.Viewer
 			bool shellExtension = Program.Settings.ExplorerShellExtension;
 			System.Threading.ThreadPool.QueueUserWorkItem(_ => ShellExtension.Apply(shellExtension));
 			Program.ApplyOpdsServer();
+			CloudFiles.SkipOnlineOnlyFiles = !Program.Settings.DownloadCloudFilesWhenScanning;
 		}
 
 		private void SettingsChanged(object sender, EventArgs e)

@@ -553,6 +553,16 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		} = true;
 
+		// Cloud drives (OneDrive, iCloud Drive, Dropbox...): when off, online-only files are left in the
+		// cloud until a book is opened, instead of being downloaded to read their information and covers
+		[Browsable(false)]
+		[DefaultValue(false)]
+		public bool DownloadCloudFilesWhenScanning
+		{
+			get;
+			set;
+		}
+
 		// Comic Shell Extension: ComicInfo tooltips and previews for .cbz/.cbr in Explorer (current user only)
 		[Browsable(false)]
 		[DefaultValue(true)]

@@ -423,7 +423,8 @@ namespace cYo.Projects.ComicRack.Viewer
 			}
 			if ((options & OpenComicOptions.NoRefreshInfo) == 0)
 			{
-				comicBook.RefreshInfoFromFile();
+				// the book is being opened, so a cloud file is downloaded now anyway
+				comicBook.RefreshInfoFromFile(RefreshInfoOptions.GetFastPageCount | RefreshInfoOptions.AllowCloudDownload);
 			}
 			ComicBookNavigator comicBookNavigator = comicBook.CreateNavigator();
 			if (comicBookNavigator == null)

@@ -25,6 +25,7 @@ using cYo.Projects.ComicRack.Engine;
 using cYo.Projects.ComicRack.Engine.Backup;
 using cYo.Projects.ComicRack.Engine.Database;
 using cYo.Projects.ComicRack.Engine.Display;
+using cYo.Projects.ComicRack.Engine.IO;
 using cYo.Projects.ComicRack.Engine.IO.Network;
 using cYo.Projects.ComicRack.Engine.IO.Provider;
 using cYo.Projects.ComicRack.Engine.Sync;
@@ -93,6 +94,77 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 				+ "Explorer may have to be restarted before it shows up or goes away.");
 			grpIntegration.Controls.Add(chkShellExtension);
 			grpIntegration.Height += chkShellExtension.Height + 8;
+		}
+
+		private CheckBox chkDownloadCloudFiles;
+
+		// Book Folders: a button listing the cloud drives synced to this PC (OneDrive, iCloud Drive,
+		// Dropbox, Google Drive...), and whether their online-only files are downloaded while scanning
+		private void AddCloudFolderOption()
+		{
+			const int extra = 54;
+			groupComicFolders.Height += extra;
+			labelWatchedFolders.Top += extra;
+			Button btCloud = new Button
+			{
+				Location = new System.Drawing.Point(lbPaths.Left, lbPaths.Bottom + 6),
+				AutoSize = true,
+				Text = "Add Cloud Folder...",
+				UseVisualStyleBackColor = true
+			};
+			chkDownloadCloudFiles = new CheckBox
+			{
+				Location = new System.Drawing.Point(lbPaths.Left, btCloud.Bottom + 6),
+				AutoSize = true,
+				Text = "Download online-only cloud files to read their information while scanning"
+			};
+			toolTip.SetToolTip(chkDownloadCloudFiles, "Off: books in a cloud drive that aren't on this PC yet are added by their file name only,\nand downloaded when you open them. On: every book is downloaded while scanning.");
+			btCloud.Click += (s, e) =>
+			{
+				ContextMenuStrip menu = new ContextMenuStrip();
+				List<CloudFiles.CloudFolder> folders;
+				try
+				{
+					folders = CloudFiles.Find();
+				}
+				catch
+				{
+					folders = new List<CloudFiles.CloudFolder>();
+				}
+				foreach (CloudFiles.CloudFolder folder in folders)
+				{
+					CloudFiles.CloudFolder f = folder;
+					menu.Items.Add(f.Name + "  —  " + f.Path, null, (o, a) => AddCloudFolder(f.Path));
+				}
+				if (folders.Count == 0)
+				{
+					menu.Items.Add(new ToolStripMenuItem("No cloud drives found on this PC") { Enabled = false });
+					menu.Items.Add(new ToolStripMenuItem("Install your cloud drive's Windows app (OneDrive, iCloud for Windows, Dropbox, Google Drive...)") { Enabled = false });
+				}
+				menu.Closed += (o, a) => BeginInvoke(new Action(menu.Dispose));
+				menu.Show(btCloud, new System.Drawing.Point(0, btCloud.Height));
+			};
+			groupComicFolders.Controls.Add(btCloud);
+			groupComicFolders.Controls.Add(chkDownloadCloudFiles);
+		}
+
+		private void AddCloudFolder(string root)
+		{
+			using (FolderBrowserDialog dialog = new FolderBrowserDialog())
+			{
+				dialog.Description = LocalizeUtility.GetText(this, "SelectComicFolder", "Please select a folder containing Books");
+				dialog.SelectedPath = root;
+				dialog.ShowNewFolderButton = true;
+				if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(dialog.SelectedPath))
+				{
+					return;
+				}
+				if (!lbPaths.Items.Contains(dialog.SelectedPath))
+				{
+					lbPaths.Items.Add(dialog.SelectedPath, true);
+				}
+				lbPaths.SelectedItem = dialog.SelectedPath;
+			}
 		}
 
 		// Kapowarr is a server on the user's network, so it sits with the other network settings
@@ -284,6 +356,7 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			AddShellExtensionOption();
 			AddKapowarrOption();
 			AddOpdsOption();
+			AddCloudFolderOption();
 			lvPackages.Columns.ScaleDpi();
 			lvScripts.Columns.ScaleDpi();
 			this.RestorePosition();
@@ -338,6 +411,7 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			chkOverwriteAssociations.Checked = Program.Settings.OverwriteAssociations;
 			chkShellExtension.Checked = Program.Settings.ExplorerShellExtension;
 			LoadOpdsSettings();
+			chkDownloadCloudFiles.Checked = Program.Settings.DownloadCloudFilesWhenScanning;
 			if (!FileFormat.CanRegisterShell)
 			{
 				Win7.ShowShield(btAssociateExtensions);
@@ -1251,6 +1325,8 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			}
 			Program.Settings.OverwriteAssociations = chkOverwriteAssociations.Checked;
 			SaveOpdsSettings();
+			Program.Settings.DownloadCloudFilesWhenScanning = chkDownloadCloudFiles.Checked;
+			CloudFiles.SkipOnlineOnlyFiles = !chkDownloadCloudFiles.Checked;
 			if (Program.Settings.ExplorerShellExtension != chkShellExtension.Checked)
 			{
 				Program.Settings.ExplorerShellExtension = chkShellExtension.Checked;
