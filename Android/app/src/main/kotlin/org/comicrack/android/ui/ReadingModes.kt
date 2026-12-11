@@ -30,12 +30,15 @@ data class ReadingMode(
     val layout: PageLayout = PageLayout.Single,
     val fit: PageFit = PageFit.Window,
     val turn: PageTurn = PageTurn.Slide,
+    /** The page's colours glow around it, instead of black bars. */
+    val ambilight: Boolean = true,
 ) {
     fun save(prefs: SharedPreferences) {
         prefs.edit()
             .putString("reader.layout", layout.name)
             .putString("reader.fit", fit.name)
             .putString("reader.turn", turn.name)
+            .putBoolean("reader.ambilight", ambilight)
             .apply()
     }
 
@@ -44,6 +47,7 @@ data class ReadingMode(
             layout = enumOr(prefs.getString("reader.layout", null), PageLayout.Single),
             fit = enumOr(prefs.getString("reader.fit", null), PageFit.Window),
             turn = enumOr(prefs.getString("reader.turn", null), PageTurn.Slide),
+            ambilight = prefs.getBoolean("reader.ambilight", true),
         )
 
         private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =

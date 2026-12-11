@@ -2,7 +2,15 @@
 package org.comicrack.android.ui
 
 import android.content.res.Configuration
+import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,10 +54,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -91,6 +104,19 @@ fun ReaderScreen(bookFile: String, onClose: () -> Unit) {
     var rating by remember { mutableFloatStateOf(info.rating) }
     var bookmarkVersion by remember { mutableIntStateOf(0) }
 
+    // full screen while reading; the status and navigation bars come back with the controls
+    val view = LocalView.current
+    val bars = remember(view) {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
+    }
+    DisposableEffect(bars) {
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+
     LaunchedEffect(bookFile) {
         info.markOpened()
         save()
@@ -129,6 +155,9 @@ fun ReaderScreen(bookFile: String, onClose: () -> Unit) {
             save()
         },
         onClose = onClose,
+        onControlsVisible = { visible ->
+            if (visible) bars?.show(WindowInsetsCompat.Type.systemBars()) else bars?.hide(WindowInsetsCompat.Type.systemBars())
+        },
     )
 }
 
@@ -151,9 +180,11 @@ fun ReaderContent(
     onClose: () -> Unit,
     showControlsAtStart: Boolean = false,
     showModesAtStart: Boolean = false,
+    onControlsVisible: (Boolean) -> Unit = {},
 ) {
     var showControls by remember { mutableStateOf(showControlsAtStart) }
     var showModes by remember { mutableStateOf(showModesAtStart) }
+    LaunchedEffect(showControls) { onControlsVisible(showControls) }
     val sizes = remember(source) { PageSizes() }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val twoPages = mode.layout == PageLayout.Double || (mode.layout == PageLayout.DoubleLandscape && landscape)
@@ -169,9 +200,19 @@ fun ReaderContent(
             PagedReader(source, mode, twoPages, rightToLeft, sizes, page, jump, onPage, { showControls = !showControls })
         }
 
-        AnimatedVisibility(visible = showControls, modifier = Modifier.align(Alignment.TopCenter)) {
+        // the bars slide in from the screen's edges and fade, quick to go and a little slower to come
+        AnimatedVisibility(
+            visible = showControls,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically(tween(280, easing = LinearOutSlowInEasing)) { -it } + fadeIn(tween(220)),
+            exit = slideOutVertically(tween(200, easing = FastOutLinearInEasing)) { -it } + fadeOut(tween(180)),
+        ) {
             Row(
-                Modifier.fillMaxWidth().background(Color(0xCC000000)).statusBarsPadding().padding(4.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color(0xEE000000), Color(0xB3000000))))
+                    .statusBarsPadding()
+                    .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
@@ -183,8 +224,19 @@ fun ReaderContent(
             }
         }
 
-        AnimatedVisibility(visible = showControls, modifier = Modifier.align(Alignment.BottomCenter)) {
-            Column(Modifier.fillMaxWidth().background(Color(0xCC000000)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        AnimatedVisibility(
+            visible = showControls,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(280, easing = LinearOutSlowInEasing)) { it } + fadeIn(tween(220)),
+            exit = slideOutVertically(tween(200, easing = FastOutLinearInEasing)) { it } + fadeOut(tween(180)),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color(0xEE000000))))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
                 Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
                     for (star in 1..5) {
                         IconButton(onClick = { onRating(if (rating == star.toFloat()) 0f else star.toFloat()) }) {
@@ -221,9 +273,12 @@ fun ReadingModeSheet(mode: ReadingMode, onChange: (ReadingMode) -> Unit, onDismi
             ModeSection("Page turn", PageTurn.entries, mode.turn, { it.label }, enabled = mode.layout != PageLayout.Scroll) {
                 onChange(mode.copy(turn = it))
             }
+            ModeSection("Around the page", listOf(true, false), mode.ambilight, { if (it) "Ambilight" else "Black" }, enabled = mode.layout != PageLayout.Scroll) {
+                onChange(mode.copy(ambilight = it))
+            }
             if (mode.layout == PageLayout.Scroll) {
                 Text(
-                    "Infinite scroll has no page turns.",
+                    "Infinite scroll has no page turns or ambilight.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),

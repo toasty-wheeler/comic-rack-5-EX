@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -171,10 +172,48 @@ class ReaderScreenshotTest {
 
     @Test
     fun singlePageFitToWindow() {
-        show(comic, ReadingMode(PageLayout.Single, PageFit.Window), controls = true)
+        show(comic, ReadingMode(PageLayout.Single, PageFit.Window, ambilight = false), controls = true)
         val image = save("01-single-fit-window")
         val c = covered(image)
         assertTrue("page fills the width, not the height: $c", c in 0.5f..0.95f)
+    }
+
+    @Test
+    fun ambilightFillsTheBars() {
+        show(comic, ReadingMode(PageLayout.Single, PageFit.Window, ambilight = true), start = 4)
+        val image = save("01b-ambilight")
+        // the bars above and below the page glow in its colours instead of staying black
+        val bar = image.getPixel(image.width / 2, image.height / 20)
+        assertTrue("bar colour ${Integer.toHexString(bar)}", bar and 0xFFFFFF > 0x101010)
+        assertTrue(covered(image) > 0.97f)
+    }
+
+    @Test
+    fun aShakyTapShowsTheControls() {
+        show(comic, ReadingMode(PageLayout.Single, PageFit.Window, PageTurn.Slide), start = 2)
+        assertTrue(compose.onAllNodes(hasContentDescription("Reading mode")).fetchSemanticsNodes().isEmpty())
+        compose.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(9.dp.toPx(), 4.dp.toPx()))
+            moveBy(Offset(-3.dp.toPx(), 6.dp.toPx()))
+            up()
+        }
+        settle()
+        assertTrue("controls shown", compose.onAllNodes(hasContentDescription("Reading mode")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("still page 3", shown(3))
+        save("13-shaky-tap-controls")
+    }
+
+    @Test
+    fun aShakyTapAtTheEdgeTurnsThePage() {
+        show(comic, ReadingMode(PageLayout.Single, PageFit.Window, PageTurn.Slide), start = 2)
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.9f, height * 0.5f))
+            moveBy(Offset(-12.dp.toPx(), 5.dp.toPx()))
+            up()
+        }
+        settle { shown(4) && !shown(3) }
+        assertTrue("on page 4", shown(4) && !shown(3))
     }
 
     @Test

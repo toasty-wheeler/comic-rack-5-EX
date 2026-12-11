@@ -25,7 +25,12 @@ Community Edition and comic-rack-5-EX) syncs with it without any change on the P
     width reads top to bottom.
   - Page turn: **Slide**, **None** (the page changes without moving), or **Page curl**: the page
     folds over from the corner nearest your finger and follows it, showing the next page under it.
-    Right-to-left books curl from the left.
+    Right-to-left books curl from the left. Only the page curls, not the screen around it.
+  - Around the page: **Ambilight** (the page's colours glow softly into the space around it) or
+    **Black**.
+- Taps forgive a shaky finger: a tap that moves a little still turns the page or shows the
+  controls, which slide in from the edges along with the phone's status and navigation bars.
+- **Books show up as they sync**, whether the sync was started on the phone or by ComicRack.
 
 ## Syncing
 

@@ -54,6 +54,21 @@ class ComicRackApp : Application() {
         libraryState.value = LibraryState(library.books().sortedBy { it.info.caption.lowercase() }, library.lists())
     }
 
+    private val reloader = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+    private val reloadPending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Reloads the library shortly, on a background thread: while ComicRack sends books, each one
+     * shows up as it arrives, without reloading for every file.
+     */
+    fun reloadLibrarySoon() {
+        if (!reloadPending.compareAndSet(false, true)) return
+        reloader.schedule({
+            reloadPending.set(false)
+            runCatching { reloadLibrary() }
+        }, 700, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
     private val prefs get() = getSharedPreferences("comicrack", Context.MODE_PRIVATE)
 
     /** A random id made on first start: the desktop pairs the phone by it. */

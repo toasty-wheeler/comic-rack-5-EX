@@ -4,6 +4,7 @@ package org.comicrack.android.ui
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -92,38 +93,41 @@ object CurlGeometry {
     }
 }
 
-private fun List<Pt>.toPath() = Path().apply {
-    forEachIndexed { i, q -> if (i == 0) moveTo(q.x, q.y) else lineTo(q.x, q.y) }
+private fun List<Pt>.toPath(at: Offset) = Path().apply {
+    forEachIndexed { i, q -> if (i == 0) moveTo(q.x + at.x, q.y + at.y) else lineTo(q.x + at.x, q.y + at.y) }
     close()
 }
 
 /**
- * Draws the content as a page being turned. progress and fromBottom are read while drawing, so
- * they may change every frame without recomposing.
+ * Draws the content as a page being turned. Only [area] (the page, not the screen around it)
+ * curls; the content outside it isn't drawn while turning. progress, fromBottom and area are read
+ * while drawing, so they may change every frame without recomposing.
  */
-fun Modifier.pageCurl(progress: () -> Float, fromBottom: () -> Boolean, fromLeft: Boolean): Modifier = drawWithContent {
-    val curl = CurlGeometry.compute(size.width, size.height, progress(), fromBottom(), fromLeft)
+fun Modifier.pageCurl(progress: () -> Float, fromBottom: () -> Boolean, fromLeft: Boolean, area: () -> Rect? = { null }): Modifier = drawWithContent {
+    val rect = area() ?: Rect(Offset.Zero, size)
+    val curl = CurlGeometry.compute(rect.width, rect.height, progress(), fromBottom(), fromLeft)
     if (curl == null) {
         drawContent()
         return@drawWithContent
     }
-    val fold = Offset(curl.fold.x, curl.fold.y)
+    val at = rect.topLeft
+    val fold = Offset(curl.fold.x + at.x, curl.fold.y + at.y)
     // unit vector from the fold towards the lifted corner
     val cx = curl.corner.x - curl.tip.x
     val cy = curl.corner.y - curl.tip.y
     val len = hypot(cx, cy).coerceAtLeast(1f)
     val toCorner = Offset(cx / len, cy / len)
-    val shade = min(size.width, size.height) * 0.08f
+    val shade = min(rect.width, rect.height) * 0.08f
 
     if (curl.kept.size >= 3) {
-        clipPath(curl.kept.toPath()) {
+        clipPath(curl.kept.toPath(at)) {
             this@drawWithContent.drawContent()
             // the flap's shadow on the page under it
             drawRect(Brush.linearGradient(listOf(Color.Transparent, Color(0x55000000)), start = fold - toCorner * shade * 2f, end = fold))
         }
     }
     if (curl.flap.size >= 3) {
-        val flap = curl.flap.toPath()
+        val flap = curl.flap.toPath(at)
         // the next page darkens towards the fold
         clipPath(flap) {
             drawRect(Brush.linearGradient(listOf(Color(0x66000000), Color.Transparent), start = fold, end = fold + toCorner * shade))

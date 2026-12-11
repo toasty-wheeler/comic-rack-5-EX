@@ -3,13 +3,13 @@ package org.comicrack.android.ui
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -44,17 +45,27 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,6 +123,69 @@ private fun zone(x: Float, width: Float, rightToLeft: Boolean): TapZone {
     }
 }
 
+enum class TapAction { Back, Forward, Toggle, Zoom }
+
+/**
+ * Taps that forgive a finger that moves a little while it's down: up to 24dp counts as a tap,
+ * even if the pager or a scroll already took the movement. Watches without consuming, so swipes,
+ * scrolls and pinches work as before. The edges act at once; the middle waits a moment, as a
+ * second tap there zooms.
+ */
+fun Modifier.readerTaps(rightToLeft: Boolean, onAction: (TapAction) -> Unit): Modifier = pointerInput(rightToLeft) {
+    val slop = 24.dp.toPx()
+    val doubleTap = minOf(viewConfiguration.doubleTapTimeoutMillis, 250L)
+    coroutineScope {
+        var pendingToggle: Job? = null
+        var lastUp = 0L
+        var lastPosition = Offset.Zero
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var far = false
+            var pinch = false
+            var upTime = -1L
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } > 1) pinch = true
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if ((change.position - down.position).getDistance() > slop) far = true
+                if (!change.pressed) {
+                    upTime = change.uptimeMillis
+                    break
+                }
+            }
+            if (upTime < 0 || far || pinch || upTime - down.uptimeMillis > 600) return@awaitEachGesture
+            when (zone(down.position.x, size.width.toFloat(), rightToLeft)) {
+                TapZone.Back -> onAction(TapAction.Back)
+                TapZone.Forward -> onAction(TapAction.Forward)
+                TapZone.Middle -> {
+                    val second = pendingToggle?.isActive == true && down.uptimeMillis - lastUp <= doubleTap + 50 &&
+                        (down.position - lastPosition).getDistance() < slop * 2
+                    if (second) {
+                        pendingToggle?.cancel()
+                        pendingToggle = null
+                        onAction(TapAction.Zoom)
+                    } else {
+                        lastUp = upTime
+                        lastPosition = down.position
+                        pendingToggle = launch {
+                            delay(doubleTap)
+                            onAction(TapAction.Toggle)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Sends taps to the spread on screen, which may first scroll through its page or zoom. */
+class TapRouter {
+    val handlers = HashMap<Int, (TapAction) -> Unit>()
+}
+
+/** The turning page: how far it's turned, and by which corner. */
+class CurlSpec(val progress: () -> Float, val fromBottom: () -> Boolean, val fromLeft: Boolean)
+
 /**
  * Single and two-page reading: one pager position per spread, turned by swiping or tapping,
  * with a slide, no animation, or a page curl.
@@ -136,6 +210,7 @@ fun PagedReader(
     val currentPage by rememberUpdatedState(page)
     val pager = rememberPagerState(initialPage = Spreads.indexOf(spreads, page)) { spreads.size }
     val scope = rememberCoroutineScope()
+    val router = remember { TapRouter() }
     // the curl lifts the corner nearest to where the finger went down
     val touchFromBottom = remember { floatArrayOf(1f) }
 
@@ -178,6 +253,19 @@ fun PagedReader(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     touchFromBottom[0] = if (down.position.y > size.height / 2f) 1f else 0f
                 }
+            }
+            // on the pager, not the pages: pages move with a swipe, so a swipe would look like a tap to them
+            .readerTaps(rightToLeft) { action ->
+                if (action == TapAction.Toggle) {
+                    onToggleControls()
+                } else {
+                    val handler = router.handlers[pager.currentPage]
+                    when {
+                        handler != null -> handler(action)
+                        action == TapAction.Forward -> turn(true)
+                        action == TapAction.Back -> turn(false)
+                    }
+                }
             },
     ) { index ->
         val turnModifier = when (mode.turn) {
@@ -198,21 +286,26 @@ fun PagedReader(
                         translationX = pinned(off, size.width, rightToLeft)
                         alpha = if (off > -1f && off < 1f) 1f else 0f
                     }
-                    .pageCurl(
-                        progress = { (-pager.offsetOf(index)).coerceIn(0f, 1f) },
-                        fromBottom = { touchFromBottom[0] > 0.5f },
-                        fromLeft = rightToLeft,
-                    )
             }
+        }
+        val curl = if (mode.turn != PageTurn.Curl) null else remember(index, rightToLeft) {
+            CurlSpec(
+                progress = { (-pager.offsetOf(index)).coerceIn(0f, 1f) },
+                fromBottom = { touchFromBottom[0] > 0.5f },
+                fromLeft = rightToLeft,
+            )
         }
         SpreadView(
             source = source,
             pages = spreads[index],
             fit = mode.fit,
+            ambilight = mode.ambilight,
             rightToLeft = rightToLeft,
             sizes = sizes,
             onTurn = ::turn,
-            onToggleControls = onToggleControls,
+            router = router,
+            index = index,
+            curl = curl,
             modifier = turnModifier,
         )
     }
@@ -222,6 +315,15 @@ private fun PagerState.offsetOf(index: Int): Float = (index - currentPage) - cur
 
 /** Moves a pager page back to where it would lie if it weren't sliding. */
 private fun pinned(offset: Float, width: Float, rightToLeft: Boolean) = if (rightToLeft) offset * width else -offset * width
+
+/**
+ * A blurred, darkened copy of a page, stretched behind it to fill the screen around it, like a TV's
+ * ambilight. Made by shrinking the page to a few pixels and growing it back smoothly.
+ */
+private fun ambientOf(bitmap: Bitmap): ImageBitmap {
+    val tiny = Bitmap.createScaledBitmap(bitmap, 4, 6, true)
+    return Bitmap.createScaledBitmap(tiny, 48, 72, true).asImageBitmap()
+}
 
 /**
  * One or two pages side by side, sized by the fit mode. Pages larger than the screen scroll,
@@ -235,14 +337,18 @@ fun SpreadView(
     rightToLeft: Boolean,
     sizes: PageSizes,
     onTurn: (Boolean) -> Unit,
-    onToggleControls: () -> Unit,
     modifier: Modifier = Modifier,
+    ambilight: Boolean = true,
+    router: TapRouter? = null,
+    index: Int = 0,
+    curl: CurlSpec? = null,
 ) {
-    BoxWithConstraints(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         val viewWidth = with(density) { maxWidth.toPx() }
         val viewHeight = with(density) { maxHeight.toPx() }
         var bitmaps by remember(pages) { mutableStateOf<List<Bitmap?>?>(null) }
+        var ambient by remember(pages) { mutableStateOf<List<ImageBitmap?>>(emptyList()) }
         LaunchedEffect(pages, fit, viewWidth, viewHeight) {
             val loaded = withContext(Dispatchers.IO) {
                 val bytes = pages.map { runCatching { source.read(it) }.getOrNull() }
@@ -254,24 +360,81 @@ fun SpreadView(
                     b?.let { runCatching { Images.decode(it, (placed.pages[i].width * 2).toInt(), (placed.pages[i].height * 2).toInt()) }.getOrNull() }
                 }
             }
+            ambient = withContext(Dispatchers.Default) { loaded.map { b -> b?.let { runCatching { ambientOf(it) }.getOrNull() } } }
             bitmaps = loaded
         }
         val images = bitmaps
-        if (images == null) {
-            CircularProgressIndicator()
-            return@BoxWithConstraints
-        }
         val placed = remember(images, fit, viewWidth, viewHeight) {
-            SpreadLayout.place(images.map { b -> b?.let { it.width to it.height } ?: (viewWidth.toInt() to viewHeight.toInt()) }, fit, viewWidth, viewHeight, rightToLeft)
+            images?.let { list ->
+                SpreadLayout.place(list.map { b -> b?.let { it.width to it.height } ?: (viewWidth.toInt() to viewHeight.toInt()) }, fit, viewWidth, viewHeight, rightToLeft)
+            }
         }
         val vertical = rememberScrollState()
         val horizontal = rememberScrollState()
-        // manga starts at the right of a wide spread
-        LaunchedEffect(placed) { if (rightToLeft) horizontal.scrollTo(horizontal.maxValue) }
-        val scope = rememberCoroutineScope()
         var scale by remember(pages) { mutableFloatStateOf(1f) }
         var offsetX by remember(pages) { mutableFloatStateOf(0f) }
         var offsetY by remember(pages) { mutableFloatStateOf(0f) }
+        val scrollsAcross = placed != null && placed.contentWidth > viewWidth + 1f
+
+        // where the pages are on screen, after scrolling and zooming: the part that curls
+        fun pageArea(): Rect {
+            val p = placed ?: return Rect(0f, 0f, viewWidth, viewHeight)
+            if (p.pages.isEmpty()) return Rect(0f, 0f, viewWidth, viewHeight)
+            val dx = if (scrollsAcross) horizontal.value.toFloat() else 0f
+            val dy = vertical.value.toFloat()
+            fun zx(x: Float) = (x - viewWidth / 2) * scale + viewWidth / 2 + offsetX
+            fun zy(y: Float) = (y - viewHeight / 2) * scale + viewHeight / 2 + offsetY
+            return Rect(
+                zx(p.pages.minOf { it.left } - dx).coerceIn(0f, viewWidth),
+                zy(p.pages.minOf { it.top } - dy).coerceIn(0f, viewHeight),
+                zx(p.pages.maxOf { it.right } - dx).coerceIn(0f, viewWidth),
+                zy(p.pages.maxOf { it.bottom } - dy).coerceIn(0f, viewHeight),
+            )
+        }
+
+        // the background: black, or the ambilight. While the page curls, it fades to the next
+        // page's background, and has a hole where the page was so the next page shows through.
+        Canvas(Modifier.fillMaxSize()) {
+            val progress = curl?.progress?.invoke() ?: 0f
+            val alpha = 1f - progress
+            fun paint() {
+                drawRect(Color.Black, alpha = alpha)
+                val p = placed
+                if (ambilight && p != null && ambient.size == p.pages.size) {
+                    // each page's glow reaches out to the nearest screen edges
+                    val order = p.pages.indices.sortedBy { p.pages[it].left }
+                    order.forEachIndexed { n, i ->
+                        val glow = ambient[i] ?: return@forEachIndexed
+                        val box = p.pages[i]
+                        val left = if (n == 0) 0f else box.left.coerceIn(0f, size.width)
+                        val right = if (n == order.size - 1) size.width else box.right.coerceIn(0f, size.width)
+                        if (right <= left) return@forEachIndexed
+                        drawImage(
+                            glow,
+                            dstOffset = IntOffset(left.roundToInt(), 0),
+                            dstSize = IntSize((right - left).roundToInt(), size.height.roundToInt()),
+                            alpha = alpha,
+                            filterQuality = FilterQuality.Low,
+                        )
+                    }
+                    drawRect(Color.Black, alpha = 0.45f * alpha)
+                }
+            }
+            if (progress > 0f) {
+                val hole = pageArea()
+                clipRect(hole.left, hole.top, hole.right, hole.bottom, ClipOp.Difference) { paint() }
+            } else {
+                paint()
+            }
+        }
+
+        if (images == null || placed == null) {
+            CircularProgressIndicator()
+            return@BoxWithConstraints
+        }
+        // manga starts at the right of a wide spread
+        LaunchedEffect(placed) { if (rightToLeft) horizontal.scrollTo(horizontal.maxValue) }
+        val scope = rememberCoroutineScope()
         val transform = rememberTransformableState { zoom, pan, _ ->
             scale = (scale * zoom).coerceIn(1f, 5f)
             if (scale == 1f) {
@@ -292,8 +455,8 @@ fun SpreadView(
             val acrossDir = if (rightToLeft) -1f else 1f
             val canDown = vertical.value < vertical.maxValue
             val canUp = vertical.value > 0
-            val canOn = if (rightToLeft) horizontal.value > 0 else horizontal.value < horizontal.maxValue
-            val canBack = if (rightToLeft) horizontal.value < horizontal.maxValue else horizontal.value > 0
+            val canOn = scrollsAcross && if (rightToLeft) horizontal.value > 0 else horizontal.value < horizontal.maxValue
+            val canBack = scrollsAcross && if (rightToLeft) horizontal.value < horizontal.maxValue else horizontal.value > 0
             scope.launch {
                 when {
                     scale > 1f -> onTurn(forward)
@@ -312,27 +475,30 @@ fun SpreadView(
             }
         }
 
+        val handler by rememberUpdatedState<(TapAction) -> Unit> { action ->
+            when (action) {
+                TapAction.Forward -> step(true)
+                TapAction.Back -> step(false)
+                TapAction.Zoom -> if (scale > 1f) {
+                    scale = 1f; offsetX = 0f; offsetY = 0f
+                } else {
+                    scale = 2.5f
+                }
+                TapAction.Toggle -> {}
+            }
+        }
+        if (router != null) {
+            DisposableEffect(router, index) {
+                val h: (TapAction) -> Unit = { handler(it) }
+                router.handlers[index] = h
+                onDispose { if (router.handlers[index] === h) router.handlers.remove(index) }
+            }
+        }
+
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(pages, rightToLeft) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            if (scale > 1f) {
-                                scale = 1f; offsetX = 0f; offsetY = 0f
-                            } else {
-                                scale = 2.5f
-                            }
-                        },
-                        onTap = {
-                            when (zone(it.x, size.width.toFloat(), rightToLeft)) {
-                                TapZone.Middle -> onToggleControls()
-                                TapZone.Forward -> step(true)
-                                TapZone.Back -> step(false)
-                            }
-                        },
-                    )
-                }
+                .then(if (curl != null) Modifier.pageCurl(curl.progress, curl.fromBottom, curl.fromLeft) { pageArea() } else Modifier)
                 // only take over drags while zoomed in, so swiping still turns pages
                 .transformable(transform, canPan = { scale > 1f })
                 .graphicsLayer {
@@ -344,7 +510,7 @@ fun SpreadView(
                 .verticalScroll(vertical, enabled = scale == 1f)
                 // only when the pages are wider than the screen: a horizontal scroll inside a
                 // right-to-left pager takes its swipes even when it has nothing to scroll
-                .then(if (placed.contentWidth > viewWidth + 1f) Modifier.horizontalScroll(horizontal, enabled = scale == 1f) else Modifier),
+                .then(if (scrollsAcross) Modifier.horizontalScroll(horizontal, enabled = scale == 1f) else Modifier),
         ) {
             Box(Modifier.size(with(density) { placed.contentWidth.toDp() }, with(density) { placed.contentHeight.toDp() })) {
                 placed.pages.forEachIndexed { i, box ->
@@ -398,13 +564,12 @@ fun ScrollReader(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(rightToLeft) {
-                    detectTapGestures { tap ->
-                        when (zone(tap.x, size.width.toFloat(), rightToLeft)) {
-                            TapZone.Middle -> onToggleControls()
-                            TapZone.Forward -> scope.launch { list.animateScrollBy(viewHeight * 0.85f) }
-                            TapZone.Back -> scope.launch { list.animateScrollBy(-viewHeight * 0.85f) }
-                        }
+                .readerTaps(rightToLeft) { action ->
+                    when (action) {
+                        TapAction.Toggle -> onToggleControls()
+                        TapAction.Forward -> scope.launch { list.animateScrollBy(viewHeight * 0.85f) }
+                        TapAction.Back -> scope.launch { list.animateScrollBy(-viewHeight * 0.85f) }
+                        TapAction.Zoom -> {}
                     }
                 },
         ) {

@@ -122,7 +122,8 @@ class SyncService : Service() {
         }
 
         override fun onFilesChanged() {
-            if (!app.syncStatus.value.syncing) app.reloadLibrary()
+            // also during a sync, so books show up as they arrive (and even if the sync never finishes)
+            app.reloadLibrarySoon()
         }
 
         override fun onPaired(desktop: InetAddress) {
