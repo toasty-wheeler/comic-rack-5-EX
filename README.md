@@ -58,7 +58,58 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
 ### Cloud drives
 - **Preferences › Libraries › Book Folders › Add Cloud Folder...** lists the cloud drives synced to this PC: OneDrive, iCloud Drive (iCloud for Windows), Dropbox, Google Drive, Box, pCloud, MEGA, Nextcloud, and any other app that uses Windows' cloud files. Pick one, then the folder with your comics in it.
 - Files that are only in the cloud (not downloaded to this PC yet) are added by their file name and left in the cloud until you open them, so scanning a cloud folder doesn't download the whole library. Their covers appear once they've been opened. To download every book while scanning instead, tick "Download online-only cloud files to read their information while scanning".
-- On the phone, ComicRack Reader reaches cloud drives too (see Android app below).
+- On the phone, ComicRack Reader reaches cloud drives too (see Android app above).
+
+### Getting comics to a phone or tablet
+There are three ways to connect: straight from the PC, through a server on your home network, or through a cloud drive. The numbers match the table below.
+
+**Straight from the PC**
+
+```mermaid
+flowchart LR
+    PC["💻 PC<br/>ComicRack"]
+    App["📱 Phone or tablet<br/>ComicRack Reader"]
+    Other["📱 Other OPDS apps<br/>Panels · Chunky · KyBook"]
+
+    PC <== "① Wi-Fi sync, downloaded<br/>progress comes back" ==> App
+    PC == "② OPDS, streamed<br/>page by page" ==> App
+    PC == "③ OPDS, downloaded" ==> App
+    PC -- "OPDS, streamed<br/>or downloaded" --> Other
+```
+
+**With a local server in between**
+
+```mermaid
+flowchart LR
+    PC["💻 PC<br/>ComicRack"]
+    Server[("🗄️ Local server<br/>NAS · Nextcloud<br/>Komga · Kavita")]
+    App["📱 Phone or tablet<br/>ComicRack Reader"]
+
+    PC <-- "library folder on<br/>a network share" --> Server
+    Server -- "④ WebDAV, downloaded" --> App
+    Server -- "⑤ OPDS (Komga, Kavita)<br/>streamed or downloaded" --> App
+```
+
+**Through a cloud drive**
+
+```mermaid
+flowchart LR
+    PC["💻 PC<br/>ComicRack"]
+    Cloud[("☁️ Cloud drive<br/>OneDrive · iCloud Drive<br/>Dropbox · Google Drive")]
+    App["📱 Phone or tablet<br/>ComicRack Reader"]
+
+    PC <-- "cloud folder on the PC<br/>online-only files stay in the cloud" --> Cloud
+    Cloud -- "⑥ cloud app on the phone<br/>copied (not iCloud)" --> App
+```
+
+| | How | Streamed or downloaded | Reading progress back to ComicRack | Works away from home |
+|---|---|---|---|---|
+| ① | Wi-Fi sync (phone port 7614) | Downloaded: the lists you choose in Edit › Devices | Yes, at the next sync | Yes, for reading; syncing needs the home network |
+| ② | ComicRack's OPDS catalog (PC port 7630) | Streamed, page by page | No (starts where you stopped in ComicRack) | No |
+| ③ | ComicRack's OPDS catalog | Downloaded, one book at a time | No | Yes, once downloaded |
+| ④ | WebDAV drive on a NAS or Nextcloud | Downloaded (CBZ only) | No | If the server is reachable from outside |
+| ⑤ | Komga or Kavita's OPDS catalog | Streamed or downloaded | No (they keep their own) | If the server is reachable from outside |
+| ⑥ | The cloud drive's app on the phone, through Android's folder picker or "Copy files to the phone" | Downloaded (CBZ only) | No | Yes |
 
 ### Library
 - Library folders are watched by default. New, moved or renamed books are imported once they are fully written.
