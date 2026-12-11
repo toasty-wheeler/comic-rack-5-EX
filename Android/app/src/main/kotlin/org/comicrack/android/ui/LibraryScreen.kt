@@ -16,10 +16,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,8 +33,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -38,6 +46,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,9 +60,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.comicrack.android.ComicRackApp
 import org.comicrack.android.Images
@@ -68,6 +82,8 @@ fun LibraryScreen(onOpen: (Book) -> Unit, onSettings: () -> Unit) {
     // tab 0 is every book; the others are the desktop's reading lists, in their order
     val tabs = listOf("All books") + state.lists.map { it.name }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     if (tab >= tabs.size) tab = 0
     val books = if (tab == 0) state.books else {
         val byId = state.books.associateBy { it.id }
@@ -95,26 +111,93 @@ fun LibraryScreen(onOpen: (Book) -> Unit, onSettings: () -> Unit) {
             }
         }
     ) { padding ->
-        if (books.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    if (state.books.isEmpty())
-                        "No comics yet.\n\nIn ComicRack on your PC, open Edit › Devices, add this phone (\"${app.deviceName}\") and choose the lists to sync. Then tap Sync above, or sync from ComicRack."
-                    else "This list is empty.",
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(110.dp),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                items(books, key = { it.file.name }) { book -> BookTile(book) { onOpen(book) } }
+        var refreshing by remember { mutableStateOf(false) }
+        // pulled down past the top: reload the books and ask ComicRack to sync
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                SyncService.start(context, SyncService.ACTION_SYNC_NOW)
+                scope.launch {
+                    withContext(Dispatchers.IO) { app.reloadLibrary() }
+                    delay(700)
+                    refreshing = false
+                }
+            },
+            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+        ) {
+            if (state.books.isEmpty()) {
+                // scrollable, so it can be pulled down too
+                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        "No comics yet.\n\nIn ComicRack on your PC, open Edit › Devices, add this phone (\"${app.deviceName}\") and choose the lists to sync. Then tap Sync above, pull down here, or sync from ComicRack.",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            } else {
+                LibraryGrid(books, query, { query = it }, padding.calculateBottomPadding(), onOpen)
             }
         }
+    }
+}
+
+private fun Book.matches(query: String): Boolean {
+    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val text = listOf(info.caption, info.series, info.title, info.writer, file.nameWithoutExtension).joinToString(" ")
+    return words.all { text.contains(it, ignoreCase = true) }
+}
+
+/**
+ * The covers, with a search field above them that's hidden until you pull the grid down a little,
+ * like iOS. Left half shown, it slides back up or fully into view.
+ */
+@Composable
+private fun LibraryGrid(books: List<Book>, query: String, onQuery: (String) -> Unit, bottom: Dp, onOpen: (Book) -> Unit) {
+    val shown = if (query.isBlank()) books else books.filter { it.matches(query) }
+    // item 0 is the search field: start on item 1, so it's just out of view
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = if (query.isEmpty()) 1 else 0)
+    val searching by rememberUpdatedState(query.isNotEmpty())
+    LaunchedEffect(grid) {
+        snapshotFlow { grid.isScrollInProgress }.collect { scrolling ->
+            if (scrolling || grid.firstVisibleItemIndex != 0 || grid.firstVisibleItemScrollOffset == 0) return@collect
+            val height = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size?.height ?: return@collect
+            if (grid.firstVisibleItemScrollOffset > height / 2 && !searching) grid.animateScrollToItem(1) else grid.animateScrollToItem(0)
+        }
+    }
+    LazyVerticalGrid(
+        state = grid,
+        columns = GridCells.Adaptive(110.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottom + 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQuery,
+                placeholder = { Text("Search") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Clear, contentDescription = "Clear search") }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (shown.isEmpty()) {
+            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    if (query.isNotBlank()) "No books match \"$query\"." else "This list is empty.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                )
+            }
+        }
+        items(shown, key = { it.file.name }) { book -> BookTile(book) { onOpen(book) } }
     }
 }
 

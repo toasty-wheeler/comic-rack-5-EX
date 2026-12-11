@@ -11,7 +11,8 @@ Community Edition and comic-rack-5-EX) syncs with it without any change on the P
 - **Sync over Wi-Fi.** ComicRack puts the reading lists you choose on the phone. Your reading
   position, open count, rating and bookmarks go back to ComicRack at the next sync.
 - **Library.** Every synced book with its cover and reading progress, plus a tab per reading list in
-  the order ComicRack sent it.
+  the order ComicRack sent it. Pull down at the top to refresh and start a sync; pull down a little
+  to show the search field (by series, title, writer or file name).
 - **Reader.** Swipe or tap the edges to turn pages, pinch or double-tap to zoom, and tap the middle
   for the page slider, rating and bookmark. Manga marked right-to-left in ComicRack read
   right-to-left.
@@ -26,7 +27,8 @@ Community Edition and comic-rack-5-EX) syncs with it without any change on the P
   - Page turn: **Slide**, **None** (the page changes without moving), or **Page curl**: the page
     folds over from the corner nearest your finger and follows it, showing the next page under it.
     Right-to-left books curl from the left. Only the page curls, not the screen around it.
-  - Around the page: **Ambilight** (the page's colours glow softly into the space around it) or
+  - Around the page: **Ambilight** (like a TV's ambilight: the space around the page glows in the colour of the nearest
+    stretch of page edge, fading away from the page) or
     **Black**.
 - Taps forgive a shaky finger: a tap that moves a little still turns the page or shows the
   controls, which slide in from the edges along with the phone's status and navigation bars.

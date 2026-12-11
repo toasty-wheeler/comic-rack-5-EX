@@ -60,6 +60,20 @@ class FakeBook(private val sizes: List<Pair<Int, Int>>) : PageSource {
     }
 }
 
+/** One page, red at the top and blue at the bottom, to see where the ambilight takes its colours from. */
+class TwoToneBook : PageSource {
+    override val pageCount get() = 1
+
+    override fun read(index: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(800, 1230, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.rgb(220, 30, 30))
+        val paint = Paint().apply { color = android.graphics.Color.rgb(30, 60, 220) }
+        canvas.drawRect(0f, 615f, 800f, 1230f, paint)
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h760dp-xhdpi")
@@ -186,6 +200,18 @@ class ReaderScreenshotTest {
         val bar = image.getPixel(image.width / 2, image.height / 20)
         assertTrue("bar colour ${Integer.toHexString(bar)}", bar and 0xFFFFFF > 0x101010)
         assertTrue(covered(image) > 0.97f)
+    }
+
+    @Test
+    fun ambilightFollowsTheEdges() {
+        show(TwoToneBook(), ReadingMode(PageLayout.Single, PageFit.Window, ambilight = true))
+        val image = save("01c-ambilight-edges")
+        val above = image.getPixel(image.width / 2, image.height / 12)
+        val below = image.getPixel(image.width / 2, image.height * 11 / 12)
+        val r = { c: Int -> c shr 16 and 0xFF }
+        val b = { c: Int -> c and 0xFF }
+        assertTrue("above ${Integer.toHexString(above)}", r(above) > 2 * b(above) && r(above) > 40)
+        assertTrue("below ${Integer.toHexString(below)}", b(below) > 2 * r(below) && b(below) > 40)
     }
 
     @Test

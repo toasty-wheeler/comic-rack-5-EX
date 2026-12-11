@@ -317,12 +317,24 @@ private fun PagerState.offsetOf(index: Int): Float = (index - currentPage) - cur
 private fun pinned(offset: Float, width: Float, rightToLeft: Boolean) = if (rightToLeft) offset * width else -offset * width
 
 /**
- * A blurred, darkened copy of a page, stretched behind it to fill the screen around it, like a TV's
- * ambilight. Made by shrinking the page to a few pixels and growing it back smoothly.
+ * The page shrunk to [width] pixels across by halving it again and again, so each pixel is the
+ * average of its part of the page rather than one pixel picked from it.
  */
-private fun ambientOf(bitmap: Bitmap): ImageBitmap {
-    val tiny = Bitmap.createScaledBitmap(bitmap, 4, 6, true)
-    return Bitmap.createScaledBitmap(tiny, 48, 72, true).asImageBitmap()
+private fun shrink(bitmap: Bitmap, width: Int = 20): ColorGrid {
+    var b = bitmap
+    while (b.width / 2 >= width && b.height / 2 >= 2) b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+    val height = (width * bitmap.height / bitmap.width.toFloat()).roundToInt().coerceAtLeast(1)
+    val small = Bitmap.createScaledBitmap(b, width, height, true)
+    val pixels = IntArray(width * height)
+    small.getPixels(pixels, 0, width, 0, 0, width, height)
+    return ColorGrid(width, height, pixels)
+}
+
+/** The ambilight for a whole screen: see [Ambient.glow]. Drawn stretched over the screen, smoothly. */
+private fun ambientOf(bitmaps: List<Bitmap?>, boxes: List<Box>, viewWidth: Float, viewHeight: Float): ImageBitmap? {
+    val pages = bitmaps.map { b -> b?.let { shrink(it) } ?: return null }
+    val glow = Ambient.glow(pages, boxes, viewWidth, viewHeight)
+    return Bitmap.createBitmap(glow.argb, glow.width, glow.height, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
 /**
@@ -348,19 +360,21 @@ fun SpreadView(
         val viewWidth = with(density) { maxWidth.toPx() }
         val viewHeight = with(density) { maxHeight.toPx() }
         var bitmaps by remember(pages) { mutableStateOf<List<Bitmap?>?>(null) }
-        var ambient by remember(pages) { mutableStateOf<List<ImageBitmap?>>(emptyList()) }
+        var ambient by remember(pages) { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(pages, fit, viewWidth, viewHeight) {
+            var where: List<Box> = emptyList()
             val loaded = withContext(Dispatchers.IO) {
                 val bytes = pages.map { runCatching { source.read(it) }.getOrNull() }
                 val natural = bytes.map { b -> b?.let { Images.size(it) } ?: (viewWidth.toInt() to viewHeight.toInt()) }
                 withContext(Dispatchers.Main) { pages.forEachIndexed { i, p -> if (bytes[i] != null) sizes.sizes[p] = natural[i] } }
                 val placed = SpreadLayout.place(natural, fit, viewWidth, viewHeight, rightToLeft)
+                where = placed.pages
                 bytes.mapIndexed { i, b ->
                     // zoomed pages stay sharp up to twice their size on screen
                     b?.let { runCatching { Images.decode(it, (placed.pages[i].width * 2).toInt(), (placed.pages[i].height * 2).toInt()) }.getOrNull() }
                 }
             }
-            ambient = withContext(Dispatchers.Default) { loaded.map { b -> b?.let { runCatching { ambientOf(it) }.getOrNull() } } }
+            ambient = withContext(Dispatchers.Default) { runCatching { ambientOf(loaded, where, viewWidth, viewHeight) }.getOrNull() }
             bitmaps = loaded
         }
         val images = bitmaps
@@ -399,25 +413,14 @@ fun SpreadView(
             val alpha = 1f - progress
             fun paint() {
                 drawRect(Color.Black, alpha = alpha)
-                val p = placed
-                if (ambilight && p != null && ambient.size == p.pages.size) {
-                    // each page's glow reaches out to the nearest screen edges
-                    val order = p.pages.indices.sortedBy { p.pages[it].left }
-                    order.forEachIndexed { n, i ->
-                        val glow = ambient[i] ?: return@forEachIndexed
-                        val box = p.pages[i]
-                        val left = if (n == 0) 0f else box.left.coerceIn(0f, size.width)
-                        val right = if (n == order.size - 1) size.width else box.right.coerceIn(0f, size.width)
-                        if (right <= left) return@forEachIndexed
-                        drawImage(
-                            glow,
-                            dstOffset = IntOffset(left.roundToInt(), 0),
-                            dstSize = IntSize((right - left).roundToInt(), size.height.roundToInt()),
-                            alpha = alpha,
-                            filterQuality = FilterQuality.Low,
-                        )
-                    }
-                    drawRect(Color.Black, alpha = 0.45f * alpha)
+                val glow = ambient
+                if (ambilight && glow != null) {
+                    drawImage(
+                        glow,
+                        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                        alpha = alpha,
+                        filterQuality = FilterQuality.Low,
+                    )
                 }
             }
             if (progress > 0f) {
