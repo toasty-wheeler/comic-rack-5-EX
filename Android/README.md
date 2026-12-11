@@ -33,6 +33,23 @@ Community Edition and comic-rack-5-EX) syncs with it without any change on the P
 - Taps forgive a shaky finger: a tap that moves a little still turns the page or shows the
   controls, which slide in from the edges along with the phone's status and navigation bars.
 - **Books show up as they sync**, whether the sync was started on the phone or by ComicRack.
+- **Browse** (the globe at the top of the library) reaches books that aren't synced:
+  - **Catalogs (OPDS):** ComicRack's own (turn it on in ComicRack's **Preferences › Libraries ›
+    Reading Apps (OPDS)**; once the phone has synced, the app offers it with the PC's address filled
+    in), or any other OPDS catalog such as Komga, Kavita or Calibre-Web. Browse its folders, search,
+    and for each book choose **Read now**, which streams the pages one at a time
+    ([OPDS-PSE](https://github.com/anansi-project/opds-pse)) and starts where you stopped in
+    ComicRack, or **Download** to keep it on the phone. CBR and PDF books are downloaded page by
+    page, as a CBZ the phone can read.
+  - **Cloud and network drives (WebDAV):** Nextcloud, ownCloud, pCloud, Koofr, most NAS drives.
+  - **Folders:** Android's folder picker, which lists the phone, SD cards and the cloud apps that
+    share folders with other apps. **Copy files to the phone** works with apps that only share
+    single files, such as Google Drive.
+  - iCloud Drive has no Android app: keep those comics in ComicRack on the PC (see its cloud
+    folders) and read them through its catalog.
+  - Books copied or downloaded to the phone appear under **Downloaded** in the library and keep
+    their reading position on the phone. They aren't sent to ComicRack by the sync; long-press one
+    to remove it. Only CBZ (ZIP) files can be read from folders and drives.
 
 ## Syncing
 
@@ -53,6 +70,11 @@ The sync protocol has no password: anyone on the same network who can reach port
 replace the synced comics while sync is on. The app only accepts connections from local network
 addresses, refuses file names outside its sync folder, and refuses XML with a DTD. Turn sync off on
 networks you don't trust.
+
+Catalog and WebDAV passwords are kept in the app's private storage (app backups are off). They're
+only sent to the address you entered, never to other servers that covers or files may come from.
+The app warns before saving an `http://` address outside your home network, where the password
+would travel unprotected.
 
 ## Building
 

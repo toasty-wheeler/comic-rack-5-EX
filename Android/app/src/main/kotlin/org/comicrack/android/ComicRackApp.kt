@@ -13,6 +13,7 @@ import org.comicrack.android.ui.ReadingMode
 import org.comicrack.sync.Book
 import org.comicrack.sync.DeviceIdentity
 import org.comicrack.sync.Library
+import org.comicrack.sync.LocalLibrary
 import org.comicrack.sync.ReadingList
 import org.comicrack.sync.SyncStore
 import java.io.File
@@ -29,13 +30,27 @@ data class SyncStatus(
     val lastSync: Long = 0,
 )
 
-data class LibraryState(val books: List<Book> = emptyList(), val lists: List<ReadingList> = emptyList())
+/**
+ * The books on the phone: [books] is everything, [downloaded] the ones that didn't come from the
+ * sync (downloaded from a catalog or copied from a cloud folder).
+ */
+data class LibraryState(
+    val books: List<Book> = emptyList(),
+    val lists: List<ReadingList> = emptyList(),
+    val downloaded: List<Book> = emptyList(),
+)
 
 class ComicRackApp : Application() {
     lateinit var store: SyncStore
         private set
     lateinit var library: Library
         private set
+    /** Books downloaded or copied to the phone, kept apart from the synced ones. */
+    lateinit var local: LocalLibrary
+        private set
+    lateinit var sources: Sources
+        private set
+    val downloads = Downloads()
 
     private val libraryState = MutableStateFlow(LibraryState())
     val libraryFlow: StateFlow<LibraryState> = libraryState
@@ -47,12 +62,36 @@ class ComicRackApp : Application() {
         instance = this
         store = SyncStore(File(filesDir, "sync"))
         library = Library(store)
+        local = LocalLibrary(File(filesDir, "books"))
+        sources = Sources(prefs)
         reloadLibrary()
     }
 
     fun reloadLibrary() {
-        libraryState.value = LibraryState(library.books().sortedBy { it.info.caption.lowercase() }, library.lists())
+        val downloaded = local.books().sortedBy { it.info.caption.lowercase() }
+        val all = (library.books() + downloaded).sortedBy { it.info.caption.lowercase() }
+        libraryState.value = LibraryState(all, library.lists(), downloaded)
     }
+
+    /** A synced or downloaded book, by its file's path. */
+    fun findBook(path: String): Book? {
+        val file = File(path)
+        return if (local.folder.canonicalPath == file.parentFile?.canonicalPath) local.books().firstOrNull { it.file.path == path }
+        else library.books().firstOrNull { it.file.path == path }
+    }
+
+    /** Saves a book's information where it belongs: synced books go back to the PC at the next sync. */
+    fun saveBook(book: Book) = if (local.contains(book)) local.save(book) else library.save(book)
+
+    /** The page a streamed book was left on, from 0, or -1. */
+    fun streamPosition(id: String): Int = prefs.getInt("stream:$id", -1)
+
+    fun setStreamPosition(id: String, page: Int) = prefs.edit().putInt("stream:$id", page).apply()
+
+    /** The last PC the phone synced with, for offering its OPDS catalog. */
+    var lastDesktop: String
+        get() = prefs.getString("lastDesktop", "") ?: ""
+        set(value) = prefs.edit().putString("lastDesktop", value).apply()
 
     private val reloader = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
     private val reloadPending = java.util.concurrent.atomic.AtomicBoolean(false)
