@@ -133,12 +133,157 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			pageLibrary.Controls.SetChildIndex(grpKapowarr, pageLibrary.Controls.GetChildIndex(grpServerSettings));
 		}
 
+		private CheckBox chkOpds;
+
+		private NumericUpDown numOpdsPort;
+
+		private TextBox txOpdsUser;
+
+		private TextBox txOpdsPassword;
+
+		private CheckBox chkOpdsLocalOnly;
+
+		private TextBox txOpdsAddress;
+
+		// The OPDS catalog for reading apps, on the Libraries page below Kapowarr
+		private void AddOpdsOption()
+		{
+			cYo.Common.Windows.Forms.CollapsibleGroupBox grpOpds = new cYo.Common.Windows.Forms.CollapsibleGroupBox
+			{
+				Name = "grpOpds",
+				Text = "Reading Apps (OPDS)",
+				Dock = DockStyle.Top,
+				Size = new System.Drawing.Size(grpServerSettings.Width, 210)
+			};
+			ToolTip tips = new ToolTip();
+			chkOpds = new CheckBox
+			{
+				Location = new System.Drawing.Point(14, 36),
+				AutoSize = true,
+				Text = "Let reading apps browse and read the library (OPDS)",
+				UseVisualStyleBackColor = true
+			};
+			tips.SetToolTip(chkOpds, "Apps such as Panels, Chunky, KyBook or Moon+ Reader can then browse your series, publishers and reading lists,\n"
+				+ "search, download books and read them page by page without downloading. Add the address below to the app as an OPDS catalog.\n"
+				+ "Windows may ask whether ComicRack may accept connections the first time.");
+			Label labelPort = new Label { Location = new System.Drawing.Point(14, 67), AutoSize = true, Text = "Port:" };
+			numOpdsPort = new NumericUpDown { Location = new System.Drawing.Point(80, 64), Width = 70, Minimum = 1024, Maximum = 65535 };
+			Label labelUser = new Label { Location = new System.Drawing.Point(170, 67), AutoSize = true, Text = "User name:" };
+			txOpdsUser = new TextBox { Location = new System.Drawing.Point(250, 64), Width = 140 };
+			Label labelPassword = new Label { Location = new System.Drawing.Point(14, 96), AutoSize = true, Text = "Password:" };
+			txOpdsPassword = new TextBox { Location = new System.Drawing.Point(80, 93), Width = 170, UseSystemPasswordChar = true };
+			Label labelPasswordHint = new Label { Location = new System.Drawing.Point(256, 96), AutoSize = true, ForeColor = SystemColors.GrayText };
+			chkOpdsLocalOnly = new CheckBox
+			{
+				Location = new System.Drawing.Point(14, 124),
+				AutoSize = true,
+				Text = "Only answer devices on the local network",
+				UseVisualStyleBackColor = true
+			};
+			tips.SetToolTip(chkOpdsLocalOnly, "Turn this off only if you reach ComicRack through a VPN or a reverse proxy.\n"
+				+ "The catalog uses plain HTTP: don't open the port to the internet.");
+			txOpdsAddress = new TextBox
+			{
+				Location = new System.Drawing.Point(14, 152),
+				Size = new System.Drawing.Size(grpOpds.Width - 28, 44),
+				Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+				Multiline = true,
+				ReadOnly = true,
+				BorderStyle = BorderStyle.None,
+				BackColor = SystemColors.Control,
+				TabStop = false
+			};
+			chkOpds.CheckedChanged += (s, e) => UpdateOpdsControls(labelPasswordHint);
+			numOpdsPort.ValueChanged += (s, e) => UpdateOpdsControls(labelPasswordHint);
+			grpOpds.Controls.AddRange(new Control[] { chkOpds, labelPort, numOpdsPort, labelUser, txOpdsUser, labelPassword, txOpdsPassword, labelPasswordHint, chkOpdsLocalOnly, txOpdsAddress });
+			pageLibrary.Controls.Add(grpOpds);
+			// below Kapowarr, which sits below Server Settings
+			pageLibrary.Controls.SetChildIndex(grpOpds, Math.Max(0, pageLibrary.Controls.GetChildIndex(grpServerSettings) - 1));
+		}
+
+		private void LoadOpdsSettings()
+		{
+			chkOpds.Checked = Program.Settings.OpdsEnabled;
+			numOpdsPort.Value = Math.Max(numOpdsPort.Minimum, Math.Min(numOpdsPort.Maximum, Program.Settings.OpdsPort));
+			txOpdsUser.Text = Program.Settings.OpdsUserName ?? string.Empty;
+			txOpdsPassword.Text = string.Empty;
+			chkOpdsLocalOnly.Checked = Program.Settings.OpdsLocalNetworkOnly;
+			UpdateOpdsControls(null);
+		}
+
+		private void UpdateOpdsControls(Label passwordHint)
+		{
+			foreach (Control c in new Control[] { numOpdsPort, txOpdsUser, txOpdsPassword, chkOpdsLocalOnly, txOpdsAddress })
+			{
+				c.Enabled = chkOpds.Checked;
+			}
+			if (passwordHint == null)
+			{
+				passwordHint = txOpdsPassword.Parent?.Controls.OfType<Label>().FirstOrDefault(l => l.Left > txOpdsPassword.Left);
+			}
+			if (passwordHint != null)
+			{
+				passwordHint.Text = string.IsNullOrEmpty(Program.Settings.OpdsPasswordHash) ? "(required)" : "(leave empty to keep it)";
+			}
+			int port = (int)numOpdsPort.Value;
+			List<string> addresses = OpdsServer.GetAddresses(port).ToList();
+			string text = addresses.Count > 0 ? "Address for your apps: " + string.Join("  or  ", addresses) : $"Address for your apps: http://<this PC's address>:{port}/opds";
+			if (chkOpds.Checked && Program.Settings.OpdsEnabled && port == Program.Settings.OpdsPort)
+			{
+				text += Environment.NewLine + (Program.OpdsServerRunning ? "Running." : "Not running: " + (Program.OpdsServerError ?? "unknown error"));
+			}
+			txOpdsAddress.Text = text;
+		}
+
+		// Reading apps need a password: without one anyone on the network could read the library
+		private bool CheckOpdsSettings()
+		{
+			if (chkOpds.Checked && string.IsNullOrEmpty(txOpdsPassword.Text) && string.IsNullOrEmpty(Program.Settings.OpdsPasswordHash))
+			{
+				SetTab(tabLibraries);
+				MessageBox.Show(this, "Choose a password for reading apps first: anyone on your network could read your library without one.", "Reading Apps (OPDS)", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+				txOpdsPassword.Focus();
+				return false;
+			}
+			return true;
+		}
+
+		protected override void OnFormClosing(FormClosingEventArgs e)
+		{
+			if (DialogResult == DialogResult.OK && !CheckOpdsSettings())
+			{
+				e.Cancel = true;
+			}
+			base.OnFormClosing(e);
+		}
+
+		private bool SaveOpdsSettings()
+		{
+			if (!CheckOpdsSettings())
+			{
+				return false;
+			}
+			string password = txOpdsPassword.Text;
+			if (!string.IsNullOrEmpty(password))
+			{
+				Program.Settings.OpdsPasswordHash = OpdsServer.HashPassword(password);
+				txOpdsPassword.Text = string.Empty;
+			}
+			Program.Settings.OpdsPort = (int)numOpdsPort.Value;
+			Program.Settings.OpdsUserName = txOpdsUser.Text.Trim();
+			Program.Settings.OpdsLocalNetworkOnly = chkOpdsLocalOnly.Checked;
+			Program.Settings.OpdsEnabled = chkOpds.Checked;
+			Program.ApplyOpdsServer();
+			return true;
+		}
+
 		public PreferencesDialog()
 		{
 			LocalizeUtility.UpdateRightToLeft(this);
 			InitializeComponent();
 			AddShellExtensionOption();
 			AddKapowarrOption();
+			AddOpdsOption();
 			lvPackages.Columns.ScaleDpi();
 			lvScripts.Columns.ScaleDpi();
 			this.RestorePosition();
@@ -192,6 +337,7 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			InitializeThemeOptions();
 			chkOverwriteAssociations.Checked = Program.Settings.OverwriteAssociations;
 			chkShellExtension.Checked = Program.Settings.ExplorerShellExtension;
+			LoadOpdsSettings();
 			if (!FileFormat.CanRegisterShell)
 			{
 				Win7.ShowShield(btAssociateExtensions);
@@ -1104,6 +1250,7 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 				Program.Database.ClearBlackList();
 			}
 			Program.Settings.OverwriteAssociations = chkOverwriteAssociations.Checked;
+			SaveOpdsSettings();
 			if (Program.Settings.ExplorerShellExtension != chkShellExtension.Checked)
 			{
 				Program.Settings.ExplorerShellExtension = chkShellExtension.Checked;

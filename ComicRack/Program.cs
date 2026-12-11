@@ -36,6 +36,7 @@ using cYo.Projects.ComicRack.Engine.Database;
 using cYo.Projects.ComicRack.Engine.Display.Forms;
 using cYo.Projects.ComicRack.Engine.Drawing;
 using cYo.Projects.ComicRack.Engine.IO;
+using cYo.Projects.ComicRack.Engine.IO.Network;
 using cYo.Projects.ComicRack.Engine.IO.Cache;
 using cYo.Projects.ComicRack.Engine.IO.Provider;
 using cYo.Projects.ComicRack.Engine.Sync;
@@ -1116,6 +1117,50 @@ namespace cYo.Projects.ComicRack.Viewer
 			}
 		}
 
+		private static OpdsServer opdsServer;
+
+		private static string opdsServerConfig;
+
+		// Why the OPDS server isn't running when it should be (e.g. the port is taken), or null
+		public static string OpdsServerError { get; private set; }
+
+		public static bool OpdsServerRunning => opdsServer?.IsRunning ?? false;
+
+		// Starts, restarts or stops the OPDS server to match the settings; does nothing if they didn't change
+		public static void ApplyOpdsServer()
+		{
+			Settings s = Settings;
+			string config = s.OpdsEnabled ? string.Join("|", s.OpdsPort, s.OpdsUserName, s.OpdsPasswordHash, s.OpdsLocalNetworkOnly) : null;
+			if (config == opdsServerConfig && (config == null || OpdsServerRunning))
+			{
+				return;
+			}
+			opdsServerConfig = config;
+			opdsServer?.Dispose();
+			opdsServer = null;
+			OpdsServerError = null;
+			if (config == null)
+			{
+				return;
+			}
+			try
+			{
+				OpdsServer server = new OpdsServer(() => Database, ImagePool)
+				{
+					Port = s.OpdsPort,
+					UserName = s.OpdsUserName,
+					PasswordHash = s.OpdsPasswordHash,
+					LocalNetworkOnly = s.OpdsLocalNetworkOnly
+				};
+				server.Start();
+				opdsServer = server;
+			}
+			catch (Exception e)
+			{
+				OpdsServerError = e.Message;
+			}
+		}
+
 		private static void MainFormFormClosed(object sender, FormClosedEventArgs e)
 		{
 			AutomaticProgressDialog.Process(null, TR.Messages["ClosingComicRack", "Closing ComicRack"], TR.Messages["SaveAllData", "Saving all Data to Disk..."], 1500, CleanUp, AutomaticProgressDialogOptions.None);
@@ -1128,6 +1173,7 @@ namespace cYo.Projects.ComicRack.Viewer
 				ScriptUtility.Scripts?.Dispose();
 				Views.DownloaderView.SaveDownloads();
 				NetworkManager.Dispose();
+				opdsServer?.Dispose();
 				SystemEvents.PowerModeChanged -= SystemEventsPowerModeChanged;
 				QueueManager.Dispose();
 				News.Save(defaultNewsFile);
