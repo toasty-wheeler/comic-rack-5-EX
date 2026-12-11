@@ -106,6 +106,7 @@ class SyncService : Service() {
 
     private val listener = object : SyncListener {
         override fun onSyncStarted(desktop: InetAddress, message: String) {
+            desktop.hostAddress?.let { app.lastDesktop = it }
             app.syncStatus.update { it.copy(syncing = true, progress = 0, message = "Syncing with ${desktop.hostAddress}", desktop = desktop.hostAddress, paired = true) }
             updateNotification()
         }
@@ -127,6 +128,7 @@ class SyncService : Service() {
         }
 
         override fun onPaired(desktop: InetAddress) {
+            desktop.hostAddress?.let { app.lastDesktop = it }
             app.syncStatus.update { it.copy(paired = true, desktop = desktop.hostAddress) }
         }
 

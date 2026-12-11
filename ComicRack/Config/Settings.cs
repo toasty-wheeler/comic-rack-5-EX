@@ -511,6 +511,58 @@ namespace cYo.Projects.ComicRack.Viewer.Config
 			set;
 		} = true;
 
+		// OPDS catalog for reading apps (Preferences > Libraries > Reading Apps (OPDS))
+		[Browsable(false)]
+		[DefaultValue(false)]
+		public bool OpdsEnabled
+		{
+			get;
+			set;
+		}
+
+		[Browsable(false)]
+		[DefaultValue(7630)]
+		public int OpdsPort
+		{
+			get;
+			set;
+		} = 7630;
+
+		[Browsable(false)]
+		[DefaultValue("comicrack")]
+		public string OpdsUserName
+		{
+			get;
+			set;
+		} = "comicrack";
+
+		// A salted PBKDF2 hash (OpdsServer.HashPassword), never the password itself
+		[Browsable(false)]
+		[DefaultValue(null)]
+		public string OpdsPasswordHash
+		{
+			get;
+			set;
+		}
+
+		[Browsable(false)]
+		[DefaultValue(true)]
+		public bool OpdsLocalNetworkOnly
+		{
+			get;
+			set;
+		} = true;
+
+		// Cloud drives (OneDrive, iCloud Drive, Dropbox...): when off, online-only files are left in the
+		// cloud until a book is opened, instead of being downloaded to read their information and covers
+		[Browsable(false)]
+		[DefaultValue(false)]
+		public bool DownloadCloudFilesWhenScanning
+		{
+			get;
+			set;
+		}
+
 		// Comic Shell Extension: ComicInfo tooltips and previews for .cbz/.cbr in Explorer (current user only)
 		[Browsable(false)]
 		[DefaultValue(true)]

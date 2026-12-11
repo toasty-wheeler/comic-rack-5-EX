@@ -110,7 +110,7 @@ namespace cYo.Projects.ComicRack.Viewer.Controls
 		protected IItemLock<ThumbnailImage> GetThumbnail(ThumbnailKey key, bool memoryOnly)
 		{
 			IItemLock<ThumbnailImage> image = Program.ImagePool.Thumbs.GetImage(key, memoryOnly);
-			if (image == null)
+			if (image == null && CanCreateThumbnail)
 			{
 				Program.ImagePool.AddThumbToQueue(key, base.View, delegate
 				{
@@ -450,6 +450,9 @@ namespace cYo.Projects.ComicRack.Viewer.Controls
 		}
 
 		protected abstract void CreateThumbnail(ThumbnailKey key);
+
+		/// <summary>False while making the thumbnail would download a cloud file nobody opened yet.</summary>
+		protected virtual bool CanCreateThumbnail => true;
 
 		protected virtual void OnRefreshImage()
 		{

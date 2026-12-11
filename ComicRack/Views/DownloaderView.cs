@@ -70,7 +70,6 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 
 		private readonly LinkLabel lnkComicsTool = new LinkLabel();
 
-		private readonly LinkLabel lnkKapowarr = new LinkLabel();
 
 		private readonly ListView lvJobs = new ListView();
 
@@ -320,11 +319,6 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			lnkComicsTool.LinkClicked += (s, e) => ManageComicsTool();
 			UpdateComicsToolLink();
 			options.Controls.Add(lnkComicsTool);
-			lnkKapowarr.Text = "Kapowarr…";
-			lnkKapowarr.AutoSize = true;
-			lnkKapowarr.Margin = new Padding(6, 5, 6, 3);
-			lnkKapowarr.LinkClicked += (s, e) => ShowKapowarr();
-			options.Controls.Add(lnkKapowarr);
 			top.Controls.Add(options, 0, 2);
 			top.SetColumnSpan(options, 5);
 
@@ -517,7 +511,7 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 			this.Theme();
 			if (ThemeManager.IsDarkModeEnabled)
 			{
-				foreach (LinkLabel link in new[] { lnkSites, lnkUpdate, lnkExtension, lnkTool, lnkComicsTool, lnkKapowarr })
+				foreach (LinkLabel link in new[] { lnkSites, lnkUpdate, lnkExtension, lnkTool, lnkComicsTool })
 				{
 					link.LinkColor = Color.FromArgb(110, 170, 255);
 					link.ActiveLinkColor = Color.FromArgb(160, 200, 255);
@@ -1219,14 +1213,6 @@ namespace cYo.Projects.ComicRack.Viewer.Views
 		}
 
 		#endregion
-
-		private void ShowKapowarr()
-		{
-			using (KapowarrDialog dialog = new KapowarrDialog())
-			{
-				dialog.ShowDialog(this);
-			}
-		}
 
 
 		private void ShowBrowserExtensionHelp()

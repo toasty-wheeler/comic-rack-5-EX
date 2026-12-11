@@ -857,6 +857,8 @@ namespace cYo.Projects.ComicRack.Viewer
 			DeviceSyncFactory.SetExtraWifiDeviceAddresses(EngineConfiguration.Default.ExtraWifiDeviceAddresses + "," + Program.Settings.ExtraWifiDeviceAddresses);
 			bool shellExtension = Program.Settings.ExplorerShellExtension;
 			System.Threading.ThreadPool.QueueUserWorkItem(_ => ShellExtension.Apply(shellExtension));
+			Program.ApplyOpdsServer();
+			CloudFiles.SkipOnlineOnlyFiles = !Program.Settings.DownloadCloudFilesWhenScanning;
 		}
 
 		private void SettingsChanged(object sender, EventArgs e)

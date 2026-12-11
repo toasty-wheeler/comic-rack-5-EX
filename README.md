@@ -11,7 +11,7 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
 - About 20 modules (Hitomi, MangaFire, MangaPark, ReadComicOnline and others) depend on a closed-source HDoujin function and do not work; the Downloads tab says so instead of failing silently. Sites behind a Cloudflare bot check can't be downloaded directly either; the browser extension is the way to send those. Such a download shows an **Open in Browser** button (also on double-click and in the right-click menu) that opens the page in your browser, ready for the extension.
 - **manga-downloader** ([elboletaire/manga-downloader](https://github.com/elboletaire/manga-downloader), AGPL-3.0, about 600 sites) can be added from the Downloads tab ("Get manga-downloader"). It is a separate program, downloaded from its GitHub releases and checked against the release's SHA-256 list; ComicRack does not include its code. ComicRack runs it for links no site module supports, when a module fails, and to follow webcomics on those sites. Its sites are listed in Supported Sites (exported from its README by `ComicRack.Downloader/MangaDownloaderSites/export_manga_downloader_sites.py`), along with comics-downloader's. Its browser mode, which drives a browser through Cloudflare checks, is kept off; those sites point to the browser extension instead. CB7 and CBT are saved as CBZ with it.
 - **comics-downloader** ([Girbons/comics-downloader](https://github.com/Girbons/comics-downloader), MIT) can be added the same way ("Get comics-downloader"). It handles ReadComicOnline, ReadAllComics, ComicExtra, MangaDex, MangaKakalot, Manganato and MangaTown, and ComicRack uses it for links on those sites that no site module can download. The project publishes no checksums, so ComicRack pins the SHA-256 of the release it was tested with and asks before installing a newer, unverified one. It saves CBZ (or PDF); the other formats are saved as CBZ.
-- **Kapowarr** ([Casvt/Kapowarr](https://github.com/Casvt/Kapowarr), GPL-3.0): the "Kapowarr…" link connects to your own Kapowarr server (address plus API key, or a login). You can browse its library, add volumes from ComicVine, start a search for missing issues and watch its download queue. Kapowarr downloads the files itself; **Watch Kapowarr's Folders in ComicRack** turns its root folders into watched library folders. If Kapowarr runs on another computer or in Docker, you pick the local or network path for each one. The API key is stored encrypted for your Windows account (DPAPI). ComicRack does not change Kapowarr's settings, so it never turns on FlareSolverr.
+- **Kapowarr** ([Casvt/Kapowarr](https://github.com/Casvt/Kapowarr), GPL-3.0): **Preferences › Libraries › Kapowarr** connects to your own Kapowarr server (address plus API key, or a login). You can browse its library, add volumes from ComicVine, start a search for missing issues and watch its download queue. Kapowarr downloads the files itself; **Watch Kapowarr's Folders in ComicRack** turns its root folders into watched library folders. If Kapowarr runs on another computer or in Docker, you pick the local or network path for each one. The API key is stored encrypted for your Windows account (DPAPI). ComicRack does not change Kapowarr's settings, so it never turns on FlareSolverr.
 - Modules that broke because a site changed are fixed with patched copies (`Modules/patches`), which are used only while the upstream module is still the broken version.
 - **Convert pages to WebP** re-encodes downloaded JPEG and PNG pages as WebP at the quality you set (default Q80, about half the size with no visible difference; hover over the option for a guide to the other values). A page is only replaced when the WebP is smaller; pages that are already WebP, GIFs and transparent PNGs are kept, and PDF output is not converted. The approach and size figures come from the [ComicRack WebP Optimizer](https://github.com/RayRayElite/comicrack-webp-optimizer) plugin (MIT); the conversion uses ComicRack's bundled libwebp, so Python and the plugin aren't needed.
 - **No double downloads.** ComicRack keeps a download history of everything it downloads, whichever downloader fetched it, and also checks the library, whose books keep their source page in the Web field. A link that is already in the list, was downloaded before or is in the library asks before downloading it again. A gallery whose file already exists under the same name is skipped. For a series, chapters you already have are skipped (or left unticked in the chapter list), so downloading a series again only fetches new chapters. Retry on a skipped job downloads it anyway. Moving or deleting a downloaded file makes it count as not downloaded.
@@ -47,8 +47,69 @@ A fork of [ComicRack Community Edition](https://github.com/maforget/ComicRackCE)
 - Hovering over a `.cbz` or `.cbr` file in Explorer shows its ComicInfo.xml details, and the preview pane (Alt+P) shows its pages. This is the [Comic Shell Extension](https://github.com/theotocopulitos/comicInfoTooltip) by theotocopulitos, used under the same licence as ComicRack with the author's permission; its source is in `ShellExtension/` and the build compiles it.
 - It is on by default and installed for your Windows account only, without administrator rights. Turn it off in Preferences > Advanced > Explorer Integration. Explorer may need a restart before the change shows. It needs 64-bit Windows.
 
+### Reading apps (OPDS)
+- ComicRack can serve your library as an [OPDS 1.2](https://specs.opds.io/opds-1.2) catalog to reading apps such as Panels, Chunky, KyBook or Moon+ Reader. Turn it on in **Preferences › Libraries › Reading Apps (OPDS)**, choose a password, and add the address shown there (for example `http://192.168.1.20:7630/opds`) to the app as an OPDS catalog.
+- Apps can browse Continue Reading, Recently Added, Series, Publishers and your reading lists (folders, lists and smart lists), search, download the book files (resumable), and read page by page without downloading through [OPDS-PSE](https://github.com/anansi-project/opds-pse) page streaming, which also tells them where you stopped reading in ComicRack.
+- The catalog asks for the user name and password (HTTP Basic sign-in; the password is stored only as a salted hash) and by default answers only devices on the local network. It uses plain HTTP, so don't open its port to the internet. Windows may ask whether ComicRack may accept connections the first time. No administrator rights are needed.
+
 ### Android app
-- **ComicRack Reader**, in `Android/`, is a new open-source Android app that syncs with ComicRack over Wi-Fi using the original app's protocol, so no setup on the PC changes: add the phone in Edit › Devices and choose the lists to sync. Reading position, ratings and bookmarks come back at each sync. It has a library with your reading lists and a page reader with zoom and right-to-left manga, and ComicRack's reading modes made for phones: single page, two pages (or two in landscape only) and infinite scroll; fit to window, width or height, or original size; and pages that slide, change at once, or turn with a page curl. See [Android/README.md](Android/README.md); the APK is built by GitHub Actions.
+- **ComicRack Reader**, in `Android/`, is a new open-source Android app that syncs with ComicRack over Wi-Fi using the original app's protocol, so no setup on the PC changes: add the phone in Edit › Devices and choose the lists to sync. Reading position, ratings and bookmarks come back at each sync. It has a library with your reading lists and a page reader with zoom and right-to-left manga, and ComicRack's reading modes made for phones: single page, two pages (or two in landscape only) and infinite scroll; fit to window, width or height, or original size; and pages that slide, change at once, or turn with a page curl. It can also browse ComicRack's whole library through the OPDS catalog, streaming books without syncing them or downloading them to the phone, and reach other OPDS catalogs, WebDAV drives (Nextcloud, pCloud, NAS) and the cloud apps on the phone. See [Android/README.md](Android/README.md); the APK is built by GitHub Actions.
+
+### Cloud drives
+- **Preferences › Libraries › Book Folders › Add Cloud Folder...** lists the cloud drives synced to this PC: OneDrive, iCloud Drive (iCloud for Windows), Dropbox, Google Drive, Box, pCloud, MEGA, Nextcloud, and any other app that uses Windows' cloud files. Pick one, then the folder with your comics in it.
+- Files that are only in the cloud (not downloaded to this PC yet) are added by their file name and left in the cloud until you open them, so scanning a cloud folder doesn't download the whole library. Their covers appear once they've been opened. To download every book while scanning instead, tick "Download online-only cloud files to read their information while scanning".
+- On the phone, ComicRack Reader reaches cloud drives too (see Android app above).
+
+### Getting comics to a phone or tablet
+There are three ways to connect: straight from the PC, through a server on your home network, or through a cloud drive. The numbers match the table below.
+
+**Straight from the PC**
+
+```mermaid
+flowchart LR
+    PC["💻 PC<br/>ComicRack"]
+    App["📱 Phone or tablet<br/>ComicRack Reader"]
+    Other["📱 Other OPDS apps<br/>Panels · Chunky · KyBook"]
+
+    PC <== "① Wi-Fi sync, downloaded<br/>progress comes back" ==> App
+    PC == "② OPDS, streamed<br/>page by page" ==> App
+    PC == "③ OPDS, downloaded" ==> App
+    PC -- "OPDS, streamed<br/>or downloaded" --> Other
+```
+
+**With a local server in between**
+
+```mermaid
+flowchart LR
+    PC["💻 PC<br/>ComicRack"]
+    Server[("🗄️ Local server<br/>NAS · Nextcloud<br/>Komga · Kavita")]
+    App["📱 Phone or tablet<br/>ComicRack Reader"]
+
+    PC <-- "library folder on<br/>a network share" --> Server
+    Server -- "④ WebDAV, downloaded" --> App
+    Server -- "⑤ OPDS (Komga, Kavita)<br/>streamed or downloaded" --> App
+```
+
+**Through a cloud drive**
+
+```mermaid
+flowchart LR
+    PC["💻 PC<br/>ComicRack"]
+    Cloud[("☁️ Cloud drive<br/>OneDrive · iCloud Drive<br/>Dropbox · Google Drive")]
+    App["📱 Phone or tablet<br/>ComicRack Reader"]
+
+    PC <-- "cloud folder on the PC<br/>online-only files stay in the cloud" --> Cloud
+    Cloud -- "⑥ cloud app on the phone<br/>copied (not iCloud)" --> App
+```
+
+| | How | Streamed or downloaded | Reading progress back to ComicRack | Works away from home |
+|---|---|---|---|---|
+| ① | Wi-Fi sync (phone port 7614) | Downloaded: the lists you choose in Edit › Devices | Yes, at the next sync | Yes, for reading; syncing needs the home network |
+| ② | ComicRack's OPDS catalog (PC port 7630) | Streamed, page by page | No (starts where you stopped in ComicRack) | No |
+| ③ | ComicRack's OPDS catalog | Downloaded, one book at a time | No | Yes, once downloaded |
+| ④ | WebDAV drive on a NAS or Nextcloud | Downloaded (CBZ only) | No | If the server is reachable from outside |
+| ⑤ | Komga or Kavita's OPDS catalog | Streamed or downloaded | No (they keep their own) | If the server is reachable from outside |
+| ⑥ | The cloud drive's app on the phone, through Android's folder picker or "Copy files to the phone" | Downloaded (CBZ only) | No | Yes |
 
 ### Library
 - Library folders are watched by default. New, moved or renamed books are imported once they are fully written.

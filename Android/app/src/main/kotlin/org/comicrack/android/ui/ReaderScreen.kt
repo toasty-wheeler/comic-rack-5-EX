@@ -76,7 +76,8 @@ import org.comicrack.sync.ComicArchive
 @Composable
 fun ReaderScreen(bookFile: String, onClose: () -> Unit) {
     val app = ComicRackApp.instance
-    val book = remember(bookFile) { app.library.books().firstOrNull { it.file.name == bookFile } }
+    // the book's file path: a synced book or one downloaded to the phone
+    val book = remember(bookFile) { app.findBook(bookFile) }
     if (book == null) {
         LaunchedEffect(Unit) { onClose() }
         return
@@ -94,7 +95,7 @@ fun ReaderScreen(bookFile: String, onClose: () -> Unit) {
     }
     val info = book.info
     val scope = rememberCoroutineScope()
-    fun save() = scope.launch(Dispatchers.IO) { runCatching { app.library.save(book) } }
+    fun save() = scope.launch(Dispatchers.IO) { runCatching { app.saveBook(book) } }
 
     val source = remember(archive) { archive.asPageSource() }
     var mode by remember { mutableStateOf(app.readingMode) }
@@ -181,6 +182,8 @@ fun ReaderContent(
     showControlsAtStart: Boolean = false,
     showModesAtStart: Boolean = false,
     onControlsVisible: (Boolean) -> Unit = {},
+    /** Off for streamed books, which have nowhere to keep a rating or bookmarks. */
+    canRate: Boolean = true,
 ) {
     var showControls by remember { mutableStateOf(showControlsAtStart) }
     var showModes by remember { mutableStateOf(showModesAtStart) }
@@ -218,8 +221,10 @@ fun ReaderContent(
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
                 Text(caption, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
                 IconButton(onClick = { showModes = true }) { Icon(Icons.Filled.AutoStories, "Reading mode", tint = Color.White) }
-                IconButton(onClick = { onBookmark(!bookmarked) }) {
-                    Icon(if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Bookmark", tint = Color.White)
+                if (canRate) {
+                    IconButton(onClick = { onBookmark(!bookmarked) }) {
+                        Icon(if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Bookmark", tint = Color.White)
+                    }
                 }
             }
         }
@@ -237,7 +242,7 @@ fun ReaderContent(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                if (canRate) Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
                     for (star in 1..5) {
                         IconButton(onClick = { onRating(if (rating == star.toFloat()) 0f else star.toFloat()) }) {
                             Icon(if (rating >= star) Icons.Filled.Star else Icons.Filled.StarBorder, "$star stars", tint = MaterialTheme.colorScheme.primary)

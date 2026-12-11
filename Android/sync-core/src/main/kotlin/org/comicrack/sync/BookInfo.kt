@@ -48,6 +48,9 @@ class BookInfo private constructor(private val document: Document) {
     val rating: Float get() = text("Rating").toFloatOrNull() ?: 0f
     val review: String get() = text("Review")
 
+    /** Where a book that didn't come from the sync was downloaded from. */
+    val source: String get() = text("Source")
+
     val pages: List<PageInfo>
         get() {
             val container = child("Pages") ?: return emptyList()
@@ -146,6 +149,37 @@ class BookInfo private constructor(private val document: Document) {
         private val DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
         fun parse(bytes: ByteArray): BookInfo = BookInfo(SafeXml.parse(bytes))
+
+        /** Information for a book that didn't come from the sync (downloaded or copied to the phone). */
+        fun create(
+            id: String,
+            title: String,
+            series: String = "",
+            number: String = "",
+            writer: String = "",
+            summary: String = "",
+            pageCount: Int = 0,
+            source: String = "",
+            rightToLeft: Boolean = false,
+        ): BookInfo {
+            val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument()
+            val root = document.createElement("ComicBook")
+            root.setAttribute("Id", id)
+            document.appendChild(root)
+            fun add(name: String, value: String) {
+                if (value.isEmpty()) return
+                root.appendChild(document.createElement(name).also { it.textContent = value })
+            }
+            add("Series", series)
+            add("Number", number)
+            add("Title", title)
+            add("Writer", writer)
+            add("Summary", summary)
+            if (rightToLeft) add("Manga", "YesAndRightToLeft")
+            if (pageCount > 0) add("PageCount", pageCount.toString())
+            add("Source", source)
+            return BookInfo(document)
+        }
 
         fun parse(input: InputStream): BookInfo = parse(input.readBytes())
 

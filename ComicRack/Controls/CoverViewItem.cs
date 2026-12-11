@@ -1188,6 +1188,15 @@ namespace cYo.Projects.ComicRack.Viewer.Controls
 			return comicBook;
 		}
 
+		protected override bool CanCreateThumbnail
+		{
+			get
+			{
+				ComicBook comic = Comic;
+				return comic == null || !comic.EditMode.IsLocalComic() || !comic.IsLinked || !CloudFiles.ShouldWait(comic.FilePath);
+			}
+		}
+
 		protected override void CreateThumbnail(ThumbnailKey key)
 		{
 			using (Program.ImagePool.GetThumbnail(key, Comic))

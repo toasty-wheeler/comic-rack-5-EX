@@ -4,7 +4,8 @@ package org.comicrack.android.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,9 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,21 +78,28 @@ import org.comicrack.sync.Book
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(onOpen: (Book) -> Unit, onSettings: () -> Unit) {
+fun LibraryScreen(onOpen: (Book) -> Unit, onSettings: () -> Unit, onBrowse: () -> Unit) {
     val app = ComicRackApp.instance
     val context = LocalContext.current
     val state by app.libraryFlow.collectAsStateWithLifecycle()
     val sync by app.syncStatus.collectAsStateWithLifecycle()
-    // tab 0 is every book; the others are the desktop's reading lists, in their order
-    val tabs = listOf("All books") + state.lists.map { it.name }
+    // tab 0 is every book, then the books downloaded to the phone, then the desktop's reading lists
+    val hasDownloads = state.downloaded.isNotEmpty()
+    val tabs = listOf("All books") + (if (hasDownloads) listOf("Downloaded") else emptyList()) + state.lists.map { it.name }
+    val firstList = if (hasDownloads) 2 else 1
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     if (tab >= tabs.size) tab = 0
-    val books = if (tab == 0) state.books else {
-        val byId = state.books.associateBy { it.id }
-        state.lists[tab - 1].bookIds.mapNotNull { byId[it] }
+    val books = when {
+        tab == 0 -> state.books
+        hasDownloads && tab == 1 -> state.downloaded
+        else -> {
+            val byId = state.books.associateBy { it.id }
+            state.lists[tab - firstList].bookIds.mapNotNull { byId[it] }
+        }
     }
+    var removing by remember { mutableStateOf<Book?>(null) }
 
     Scaffold(
         topBar = {
@@ -96,6 +107,7 @@ fun LibraryScreen(onOpen: (Book) -> Unit, onSettings: () -> Unit) {
                 TopAppBar(
                     title = { Text("ComicRack") },
                     actions = {
+                        IconButton(onClick = onBrowse) { Icon(Icons.Filled.TravelExplore, contentDescription = "Browse catalogs and cloud drives") }
                         IconButton(onClick = { SyncService.start(context, SyncService.ACTION_SYNC_NOW) }) {
                             Icon(Icons.Filled.Sync, contentDescription = "Sync now")
                         }
@@ -130,15 +142,32 @@ fun LibraryScreen(onOpen: (Book) -> Unit, onSettings: () -> Unit) {
                 // scrollable, so it can be pulled down too
                 Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        "No comics yet.\n\nIn ComicRack on your PC, open Edit › Devices, add this phone (\"${app.deviceName}\") and choose the lists to sync. Then tap Sync above, pull down here, or sync from ComicRack.",
+                        "No comics yet.\n\nIn ComicRack on your PC, open Edit › Devices, add this phone (\"${app.deviceName}\") and choose the lists to sync. Then tap Sync above, pull down here, or sync from ComicRack.\n\nOr tap the globe to browse your PC's library, a catalog or a cloud drive.",
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyLarge,
                     )
                 }
             } else {
-                LibraryGrid(books, query, { query = it }, padding.calculateBottomPadding(), onOpen)
+                LibraryGrid(books, query, { query = it }, padding.calculateBottomPadding(), onOpen) { book ->
+                    if (app.local.contains(book)) removing = book
+                }
             }
         }
+    }
+    removing?.let { book ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove from phone?") },
+            text = { Text("\"${book.info.caption.ifEmpty { book.file.nameWithoutExtension }}\" was downloaded to this phone. Removing it frees the space; you can download it again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    app.local.delete(book)
+                    removing = null
+                    app.reloadLibrarySoon()
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -153,7 +182,7 @@ private fun Book.matches(query: String): Boolean {
  * like iOS. Left half shown, it slides back up or fully into view.
  */
 @Composable
-private fun LibraryGrid(books: List<Book>, query: String, onQuery: (String) -> Unit, bottom: Dp, onOpen: (Book) -> Unit) {
+private fun LibraryGrid(books: List<Book>, query: String, onQuery: (String) -> Unit, bottom: Dp, onOpen: (Book) -> Unit, onLongPress: (Book) -> Unit) {
     val shown = if (query.isBlank()) books else books.filter { it.matches(query) }
     // item 0 is the search field: start on item 1, so it's just out of view
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = if (query.isEmpty()) 1 else 0)
@@ -197,12 +226,13 @@ private fun LibraryGrid(books: List<Book>, query: String, onQuery: (String) -> U
                 )
             }
         }
-        items(shown, key = { it.file.name }) { book -> BookTile(book) { onOpen(book) } }
+        items(shown, key = { it.file.path }) { book -> BookTile(book, { onLongPress(book) }) { onOpen(book) } }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookTile(book: Book, onClick: () -> Unit) {
+private fun BookTile(book: Book, onLongPress: () -> Unit, onClick: () -> Unit) {
     val context = LocalContext.current
     var cover by remember(book.file.name, book.file.lastModified()) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(book.file.name, book.file.lastModified()) {
@@ -211,7 +241,7 @@ private fun BookTile(book: Book, onClick: () -> Unit) {
     val info = book.info
     val pages = info.pageCount
     val read = if (pages > 0 && info.openedCount > 0) ((info.lastPageRead + 1) * 100 / pages).coerceIn(0, 100) else 0
-    Column(Modifier.clickable(onClick = onClick)) {
+    Column(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF2A2A2A))) {
             cover?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
             if (read in 1..99) {

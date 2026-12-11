@@ -2453,6 +2453,12 @@ namespace cYo.Projects.ComicRack.Engine
                 return;
             }
             bool dateIsModified = FileModifiedTime != d;
+            // An online-only file in a cloud drive would be downloaded just to read its information:
+            // leave it until the book is opened (FileInfoRetrieved stays false, so it's read then)
+            if (options.IsNotSet(RefreshInfoOptions.ForceRefresh | RefreshInfoOptions.AllowCloudDownload, all: false) && CloudFiles.ShouldWait(FilePath))
+            {
+                return;
+            }
             try
             {
                 IsDynamicSource = Providers.Readers.GetSourceProviderInfo(FilePath).Formats.All((FileFormat f) => f.Dynamic);

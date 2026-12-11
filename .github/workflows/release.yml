@@ -34,8 +34,18 @@ jobs:
     - name: Build solution
       run: msbuild ComicRack\ComicRack.csproj -t:rebuild -property:Configuration=Release -property:Platform=AnyCPU
 
+    - name: Install ATL for the shell extension
+      shell: pwsh
+      run: |
+        $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+        $vs = & "$installer\vswhere.exe" -latest -property installationPath
+        if (-not (Get-ChildItem "$vs\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue)) {
+          Start-Process -Wait -NoNewWindow "$installer\vs_installer.exe" -ArgumentList "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.VC.ATL --quiet --norestart --nocache"
+        }
+        if (-not (Get-ChildItem "$vs\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue)) { throw "ATL isn't installed" }
+
     - name: Build Explorer shell extension
-      run: msbuild ShellExtension\ComicTooltipExt.vcxproj -t:rebuild -property:Configuration=Release -property:Platform=x64 "-property:OutDir=$env:GITHUB_WORKSPACE\ComicRack\bin\Release\net48\ShellExtension\\"
+      run: msbuild ShellExtension\ComicTooltipExt.vcxproj /t:rebuild /p:Configuration=Release /p:Platform=x64 /p:OutDir="$env:GITHUB_WORKSPACE\ComicRack\bin\Release\net48\ShellExtension"
 
     - name: Package Files
       run: powershell Compress-Archive -Path 'ComicRack\bin\Release\net48\*' -DestinationPath 'ComicRackCE_v${{ github.event.inputs.version }}.zip' -Force
