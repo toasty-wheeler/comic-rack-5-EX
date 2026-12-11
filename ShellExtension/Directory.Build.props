@@ -1,0 +1,6 @@
+<!--
+  Keeps the repository's directory.build.props out of the shell extension: it sets Platform=AnyCPU
+  and adds .NET packages, which turn this C++ project into Win32 (MSB8013). MSBuild uses the nearest
+  Directory.Build.props, so this empty one stops the search here.
+-->
+<Project />
