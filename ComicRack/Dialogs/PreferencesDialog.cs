@@ -95,11 +95,50 @@ namespace cYo.Projects.ComicRack.Viewer.Dialogs
 			grpIntegration.Height += chkShellExtension.Height + 8;
 		}
 
+		// Kapowarr is a server on the user's network, so it sits with the other network settings
+		// (Server Settings and Sharing) on the Libraries page, below Server Settings
+		private void AddKapowarrOption()
+		{
+			cYo.Common.Windows.Forms.CollapsibleGroupBox grpKapowarr = new cYo.Common.Windows.Forms.CollapsibleGroupBox
+			{
+				Name = "grpKapowarr",
+				Text = "Kapowarr",
+				Dock = DockStyle.Top,
+				Size = new System.Drawing.Size(grpServerSettings.Width, 100)
+			};
+			Label label = new Label
+			{
+				Location = new System.Drawing.Point(14, 36),
+				Size = new System.Drawing.Size(grpKapowarr.Width - 28, 30),
+				Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+				Text = "Connect to your own Kapowarr server to browse its library, add volumes, search for missing issues and watch its downloads."
+			};
+			Button btKapowarr = new Button
+			{
+				Location = new System.Drawing.Point(14, 68),
+				AutoSize = true,
+				Text = "Kapowarr...",
+				UseVisualStyleBackColor = true
+			};
+			btKapowarr.Click += (s, e) =>
+			{
+				using (Views.KapowarrDialog dialog = new Views.KapowarrDialog())
+				{
+					dialog.ShowDialog(this);
+				}
+			};
+			grpKapowarr.Controls.Add(label);
+			grpKapowarr.Controls.Add(btKapowarr);
+			pageLibrary.Controls.Add(grpKapowarr);
+			pageLibrary.Controls.SetChildIndex(grpKapowarr, pageLibrary.Controls.GetChildIndex(grpServerSettings));
+		}
+
 		public PreferencesDialog()
 		{
 			LocalizeUtility.UpdateRightToLeft(this);
 			InitializeComponent();
 			AddShellExtensionOption();
+			AddKapowarrOption();
 			lvPackages.Columns.ScaleDpi();
 			lvScripts.Columns.ScaleDpi();
 			this.RestorePosition();
