@@ -37,7 +37,7 @@ jobs:
       run: msbuild ComicRack\ComicRack.csproj -t:rebuild -property:Configuration=Release -property:Platform=AnyCPU
 
     - name: Build Explorer shell extension
-      run: msbuild ShellExtension\ComicTooltipExt.vcxproj -t:rebuild -property:Configuration=Release -property:Platform=x64 "-property:OutDir=$env:GITHUB_WORKSPACE\ComicRack\bin\Release\net48\ShellExtension\\"
+      run: msbuild ShellExtension\ComicTooltipExt.vcxproj /t:rebuild /p:Configuration=Release /p:Platform=x64 /p:OutDir="$env:GITHUB_WORKSPACE\ComicRack\bin\Release\net48\ShellExtension"
 
     - name: Package Files
       run: powershell Compress-Archive -Path 'ComicRack\bin\Release\net48\*' -DestinationPath 'ComicRackCE_nightly.zip' -Force
